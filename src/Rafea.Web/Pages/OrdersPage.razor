@@ -21,7 +21,15 @@
 </div>
 
 <div class="rf-page-pad">
-    @if (orders.Count == 0)
+    @if (!CanViewOrders)
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">ليس لديك صلاحية عرض الطلبات</h2>
+            <p class="rf-empty-desc">هذه الصفحة تتطلب صلاحية إدارة الطلبات (orders.manage) — اطلبها من المدير.</p>
+        </div>
+    }
+    else if (orders.Count == 0)
     {
         <div class="rf-empty">
             <RafeaIcon Name="truck" CssClass="rf-icon-lg" />
@@ -43,7 +51,19 @@
                 <div style="font-size:13px;color:var(--rf-ink-2)">
                     موبايل: <bdi class="num">@o.Phone</bdi> · @(o.Fulfilment == "Pickup" ? "استلام" : "توصيل") · <span class="num">@o.Lines.Count</span> أصناف · الدفع: <strong>@PayStatusAr(o.PaymentStatus)</strong>
                 </div>
-                <div style="font-size:14px;display:flex;gap:12px;color:var(--rf-ink-2)">
+                @if (!string.IsNullOrWhiteSpace(o.Address))
+                {
+                    <div style="font-size:13px;background:var(--rf-bg);border:1px solid var(--rf-line);border-radius:8px;padding:6px 9px">
+                        <strong>عنوان التوصيل:</strong> @o.Address
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(o.Notes))
+                {
+                    <div style="font-size:12.5px;color:var(--rf-warning);background:var(--rf-warning-bg);border-radius:8px;padding:5px 9px">
+                        <strong>ملاحظة العميل:</strong> @o.Notes
+                    </div>
+                }
+                <div style="font-size:13px;display:flex;flex-wrap:wrap;gap:10px;color:var(--rf-ink-2);white-space:nowrap">
                     <span>الأصناف: <strong class="num">@MoneyHelper.FormatEgp(o.SubTotalPiasters)</strong></span>
                     <span>التوصيل: <strong class="num">@MoneyHelper.FormatEgp(o.DeliveryFeePiasters)</strong></span>
                     <span style="color:var(--rf-ink-1)">الإجمالي: <strong class="num">@MoneyHelper.FormatEgp(o.TotalPiasters)</strong></span>
@@ -128,6 +148,9 @@
 }
 
 @code {
+    private bool CanViewOrders =>
+        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" or "Driver"
+        || (Pos.CurrentSession?.User.Permissions?.Contains("orders.manage", StringComparer.OrdinalIgnoreCase) ?? false);
     private List<OnlineOrderDto> orders = new();
     private string statusFilter = "";
     private Guid? rejectOrderId;

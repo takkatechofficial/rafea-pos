@@ -15,6 +15,16 @@
 </div>
 
 <div class="rf-page-pad">
+    @if (!(Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || (Pos.CurrentSession?.User.Permissions?.Contains("customers.view", StringComparer.OrdinalIgnoreCase) ?? false)))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">ليس لديك صلاحية عرض العملاء</h2>
+            <p class="rf-empty-desc">هذه الصفحة تحتاج صلاحية (customers.view) — تواصل مع المدير لتفعيلها لحسابك.</p>
+        </div>
+    }
+    else
+    {
     @if (tab == "customers")
     {
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
@@ -36,7 +46,9 @@
     else
     {
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
-            @foreach (var s in suppliers)
+            @forea
+    }
+ch (var s in suppliers)
             {
                 <div class="rf-list-row">
                     <div style="flex:1">

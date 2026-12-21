@@ -395,7 +395,7 @@
                     تجاوز صلاحية: @pinActionLabel
                 </div>
                 <div class="rf-field">
-                    <label class="rf-label">الرقم السري للمدير (للتجربة: 1234)</label>
+                    <label class="rf-label">الرقم السري للمدير</label>
                     <input class="rf-input num" style="text-align:right" type="password" inputmode="numeric" placeholder="••••" @bind="managerPinInput" />
                 </div>
                 @if (!string.IsNullOrEmpty(pinError))
@@ -983,8 +983,18 @@
                 quickRetailEgp = 0;
                 quickUnit = "قطعة";
                 quickError = null;
-                showNewItemSheet = true;
-                scanFeedback = $"باركود غير مسجل: {d.CleanBarcode}";
+                var canAdd = Pos.CurrentSession?.User.RoleName is "Owner" or "Manager"
+                    || (Pos.CurrentSession?.User.Permissions?.Contains("items.manage", StringComparer.OrdinalIgnoreCase) ?? false);
+                if (canAdd)
+                {
+                    showNewItemSheet = true;
+                    scanFeedback = $"باركود غير مسجل: {d.CleanBarcode} — تقدر تضيفه الآن";
+                }
+                else
+                {
+                    scanFeedback = $"باركود غير مسجل: {d.CleanBarcode} — إضافة صنف جديد تحتاج صلاحية من المدير";
+                    Pos.ShowToast("الصنف غير مسجل — الإضافة تحتاج صلاحية من المدير", "warning");
+                }
             }
             else
             {
@@ -1171,9 +1181,27 @@
         var res = await Api.SendWhatsAppAsync(completedSale.Id, digits);
         await Pos.RememberPhoneAsync(digits);
         if (res.Ok && res.Data is not null)
+        {
             completedSale = res.Data;
+            Pos.ShowToast("تم إرسال الفاتورة على واتساب بنجاح", "success");
+        }
         else
-            Pos.ShowToast("الفاتورة اتحفظت، بس الواتساب ما اتبعتش", "warning");
+        {
+            // Fallback: open WhatsApp directly with full receipt text (works without Meta API keys)
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"فاتورة سوبر ماركت الرافع #{completedSale.InvoiceNumber}");
+            sb.AppendLine("----------------");
+            foreach (var ln in completedSale.Lines)
+                sb.AppendLine($"• {ln.ItemNameAr} × {ln.Quantity:0.##} = {MoneyHelper.FormatEgp(ln.LineTotalPiasters)} ج");
+            sb.AppendLine("----------------");
+            sb.AppendLine($"الإجمالي (شامل الضريبة): {MoneyHelper.FormatEgp(completedSale.TotalPiasters)} ج.م");
+            sb.AppendLine($"الضريبة المضمّنة: {MoneyHelper.FormatEgp(completedSale.TaxPiasters)} ج.م");
+            sb.AppendLine("شكرًا لتعاملكم معنا!");
+            var waIntl = "20" + digits.Substring(1);
+            var waUrl = $"https://wa.me/{waIntl}?text={Uri.EscapeDataString(sb.ToString())}";
+            await JS.InvokeVoidAsync("open", waUrl, "_blank", "noopener");
+            Pos.ShowToast("تم فتح واتساب بنص الفاتورة — اضغط إرسال فقط!", "success");
+        }
 
         showWhatsAppSheet = false;
         showCompletedSheet = true;

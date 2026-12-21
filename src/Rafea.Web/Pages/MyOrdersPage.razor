@@ -1,0 +1,93 @@
+@page "/my-orders"
+@inject HttpClient Http
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="store" class="rf-icon-btn" aria-label="العودة للمتجر"><RafeaIcon Name="back" /></a>
+        <div>
+            <h1 class="rf-topbar-title">مشترياتي وطلبات الأسبوع</h1>
+            <div class="rf-topbar-sub">اكتب رقم موبايلك لعرض كل طلباتك السابقة وتتبعها</div>
+        </div>
+    </div>
+</header>
+
+<div class="rf-page-pad" style="display:flex;flex-direction:column;gap:12px">
+    <div class="rf-card" style="display:flex;gap:8px;align-items:center">
+        <input class="rf-input" style="flex:1" placeholder="01xxxxxxxxx" @bind="phone" />
+        <button class="rf-btn-primary" @onclick="LookupAsync">عرض طلباتي</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(error))
+    {
+        <div class="rf-badge danger" style="padding:8px 12px">@error</div>
+    }
+
+    @if (searched && orders.Count == 0 && string.IsNullOrEmpty(error))
+    {
+        <div class="rf-card" style="text-align:center;color:var(--rf-ink-2);padding:20px">
+            لا توجد طلبات مسجّلة بهذا الرقم حتى الآن
+        </div>
+    }
+
+    @foreach (var o in orders)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <div style="font-weight:800">طلب #@o.Code</div>
+                <span class="rf-badge info">@o.Status</span>
+            </div>
+            <div style="font-size:12px;color:var(--rf-ink-2)">@o.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</div>
+            <div style="border-top:1px dashed var(--rf-line);padding-top:6px;display:flex;flex-direction:column;gap:4px">
+                @foreach (var ln in o.Lines)
+                {
+                    <div style="display:flex;justify-content:space-between;font-size:13px">
+                        <span>@ln.ItemNameAr × @ln.Quantity.ToString("0.##")</span>
+                        <span class="num">@MoneyHelper.FormatEgp(ln.LineTotalPiasters) ج</span>
+                    </div>
+                }
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--rf-line);padding-top:6px">
+                <strong>الإجمالي: @MoneyHelper.FormatEgp(o.TotalPiasters) ج.م</strong>
+                <div style="display:flex;gap:6px">
+                    <a href="@($"/t/{o.TrackingToken}")" class="rf-chip" style="text-decoration:none">تتبّع التوصيل</a>
+                    <a href="store" class="rf-chip active" style="text-decoration:none">اطلب تاني</a>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string phone = "";
+    private string? error;
+    private bool searched;
+    private List<OrderVm> orders = new();
+
+    private async Task LookupAsync()
+    {
+        error = null;
+        searched = true;
+        orders.Clear();
+        var digits = new string((phone ?? "").Where(char.IsAsciiDigit).ToArray());
+        if (digits.Length != 11 || !digits.StartsWith("01"))
+        {
+            error = "اكتب رقم موبايل مصري صحيح (11 رقمًا يبدأ بـ 01)";
+            return;
+        }
+        try
+        {
+            var res = await Http.PostAsJsonAsync("/api/v1/public/orders/history", new { Phone = digits });
+            if (res.IsSuccessStatusCode)
+                orders = await res.Content.ReadFromJsonAsync<List<OrderVm>>() ?? new();
+            else
+                error = "تعذر جلب الطلبات حاليًا";
+        }
+        catch
+        {
+            error = "تعذر الاتصال بالسيرفر";
+        }
+    }
+
+    private record LineVm(Guid ItemId, string ItemNameAr, decimal Quantity, long UnitPricePiasters, long LineTotalPiasters);
+    private record OrderVm(Guid Id, string Code, string Status, long TotalPiasters, long DeliveryFeePiasters, string TrackingToken, DateTimeOffset CreatedAt, List<LineVm> Lines);
+}

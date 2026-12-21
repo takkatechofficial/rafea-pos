@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
+using Rafea.Domain.Entities;
 using Rafea.Api.Auth;
 using Rafea.Application.Common;
 using Rafea.Application.Interfaces;
@@ -192,6 +194,239 @@ static void ApplyCacheHeaders(StaticFileResponseContext ctx)
         ctx.Context.Response.Headers["Cache-Control"] = "public, max-age=3600";
     }
 }
+
+
+// --- Admin Users, Multi-Roles & Permissions Management ---
+v1.MapGet("/admin/users", async (RafeaDbContext db, CancellationToken ct) =>
+{
+    var users = await db.Users
+        .Include(u => u.UserRoles)
+            .ThenInclude(ur => ur.Role!)
+                .ThenInclude(r => r.RolePermissions)
+                    .ThenInclude(rp => rp.Permission!)
+        .OrderBy(u => u.Name)
+        .ToListAsync(ct);
+
+    return Results.Ok(users.Select(u => new
+    {
+        id = u.Id,
+        name = u.Name,
+        phone = u.Phone,
+        isActive = u.IsActive,
+        lastLoginAt = u.LastLoginAt,
+        roleIds = u.UserRoles.Select(ur => ur.RoleId).Distinct().ToList(),
+        roles = u.UserRoles.Where(ur => ur.Role != null).Select(ur => new
+        {
+            id = ur.Role!.Id,
+            name = ur.Role.Name,
+            displayNameAr = ur.Role.DisplayNameAr
+        }).ToList(),
+        permissions = u.UserRoles
+            .SelectMany(ur => ur.Role?.RolePermissions ?? [])
+            .Where(rp => rp.Permission != null)
+            .Select(rp => rp.Permission!.Key)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList()
+    }));
+}).RequireAuthorization("UsersManage");
+
+v1.MapGet("/admin/roles", async (RafeaDbContext db, CancellationToken ct) =>
+{
+    var roles = await db.Roles
+        .Include(r => r.RolePermissions)
+            .ThenInclude(rp => rp.Permission!)
+        .OrderBy(r => r.Name)
+        .ToListAsync(ct);
+
+    var perms = await db.Permissions
+        .OrderBy(p => p.GroupAr)
+        .ThenBy(p => p.LabelAr)
+        .ToListAsync(ct);
+
+    return Results.Ok(new
+    {
+        roles = roles.Select(r => new
+        {
+            id = r.Id,
+            name = r.Name,
+            displayNameAr = r.DisplayNameAr,
+            isSystem = r.IsSystem,
+            maxDiscountPercent = r.MaxDiscountPercent,
+            permissionKeys = r.RolePermissions
+                .Where(rp => rp.Permission != null)
+                .Select(rp => rp.Permission!.Key)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        }),
+        permissions = perms.Select(p => new
+        {
+            id = p.Id,
+            key = p.Key,
+            labelAr = p.LabelAr,
+            groupAr = p.GroupAr
+        })
+    });
+}).RequireAuthorization("UsersManage");
+
+v1.MapPost("/admin/users", async (AdminUserUpsertRequest req, RafeaDbContext db, ITenantContext tenant, CancellationToken ct) =>
+{
+    var name = (req.Name ?? "").Trim();
+    var phone = new string((req.Phone ?? "").Where(char.IsAsciiDigit).ToArray());
+    if (string.IsNullOrWhiteSpace(name))
+        return Results.BadRequest(new { title = "اكتب اسم المستخدم" });
+    if (phone.Length != 11 || !phone.StartsWith("01"))
+        return Results.BadRequest(new { title = "رقم الموبايل لازم يبدأ بـ 01 ويكون 11 رقمًا" });
+    if (string.IsNullOrWhiteSpace(req.Pin) || req.Pin.Trim().Length < 4)
+        return Results.BadRequest(new { title = "رمز الدخول لازم يكون 4 أرقام أو أحرف على الأقل" });
+    if (await db.Users.AnyAsync(u => u.Phone == phone, ct))
+        return Results.BadRequest(new { title = "رقم الموبايل مسجّل لمستخدم آخر" });
+
+    var hash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret(req.Pin.Trim());
+    var user = new User
+    {
+        TenantId = tenant.TenantId,
+        Name = name,
+        Phone = phone,
+        PasswordHash = hash,
+        PinHash = hash,
+        IsActive = req.IsActive
+    };
+    db.Users.Add(user);
+
+    var validRoleIds = await db.Roles
+        .Where(r => (req.RoleIds ?? new List<Guid>()).Contains(r.Id))
+        .Select(r => r.Id)
+        .ToListAsync(ct);
+
+    foreach (var rid in validRoleIds.Distinct())
+        db.UserRoles.Add(new UserRole { TenantId = tenant.TenantId, UserId = user.Id, RoleId = rid });
+
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { id = user.Id, name = user.Name, phone = user.Phone, isActive = user.IsActive, roleIds = validRoleIds });
+}).RequireAuthorization("UsersManage");
+
+v1.MapPut("/admin/users/{id:guid}", async (Guid id, AdminUserUpsertRequest req, RafeaDbContext db, ITenantContext tenant, CancellationToken ct) =>
+{
+    var user = await db.Users.Include(u => u.UserRoles).FirstOrDefaultAsync(u => u.Id == id, ct);
+    if (user is null)
+        return Results.NotFound(new { title = "المستخدم غير موجود" });
+
+    if (!string.IsNullOrWhiteSpace(req.Name))
+        user.Name = req.Name.Trim();
+    user.IsActive = req.IsActive;
+    if (!string.IsNullOrWhiteSpace(req.Pin) && req.Pin.Trim().Length >= 4)
+    {
+        var hash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret(req.Pin.Trim());
+        user.PasswordHash = hash;
+        user.PinHash = hash;
+        user.FailedLoginAttempts = 0;
+        user.LockoutUntil = null;
+    }
+
+    if (req.RoleIds is not null)
+    {
+        var existingLinks = await db.UserRoles.Where(ur => ur.UserId == user.Id).ToListAsync(ct);
+        db.UserRoles.RemoveRange(existingLinks);
+        var validRoleIds = await db.Roles
+            .Where(r => req.RoleIds.Contains(r.Id))
+            .Select(r => r.Id)
+            .ToListAsync(ct);
+        foreach (var rid in validRoleIds.Distinct())
+            db.UserRoles.Add(new UserRole { TenantId = tenant.TenantId, UserId = user.Id, RoleId = rid });
+    }
+
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { id = user.Id, name = user.Name, isActive = user.IsActive });
+}).RequireAuthorization("UsersManage");
+
+v1.MapPut("/admin/roles/{id:guid}/permissions", async (Guid id, UpdateRolePermissionsRequest req, RafeaDbContext db, ITenantContext tenant, CancellationToken ct) =>
+{
+    var role = await db.Roles.FirstOrDefaultAsync(r => r.Id == id, ct);
+    if (role is null)
+        return Results.NotFound(new { title = "الدور غير موجود" });
+
+    var existing = await db.RolePermissions.Where(rp => rp.RoleId == role.Id).ToListAsync(ct);
+    db.RolePermissions.RemoveRange(existing);
+
+    var keys = (req.PermissionKeys ?? new List<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var targetPerms = await db.Permissions.Where(p => keys.Contains(p.Key)).ToListAsync(ct);
+    foreach (var perm in targetPerms)
+        db.RolePermissions.Add(new RolePermission { TenantId = tenant.TenantId, RoleId = role.Id, PermissionId = perm.Id });
+
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { roleId = role.Id, permissionCount = targetPerms.Count });
+}).RequireAuthorization("UsersManage");
+
+// --- Public Offers & Customer Order History ---
+v1.MapGet("/public/offers", async (RafeaDbContext db, CancellationToken ct) =>
+{
+    var now = DateTimeOffset.UtcNow;
+    var promos = await db.Promotions
+        .Where(p => p.IsActive && p.EndsAt >= now)
+        .OrderBy(p => p.EndsAt)
+        .ToListAsync(ct);
+
+    var coupons = await db.Coupons
+        .Where(c => c.IsActive && c.EndsAt >= now && c.UsedCount < c.MaxUses)
+        .OrderBy(c => c.EndsAt)
+        .ToListAsync(ct);
+
+    return Results.Ok(new
+    {
+        promotions = promos.Select(p => new
+        {
+            id = p.Id,
+            name = p.Name,
+            type = p.Type,
+            value = p.Value,
+            valueKind = p.ValueKind,
+            startsAt = p.StartsAt,
+            endsAt = p.EndsAt
+        }),
+        coupons = coupons.Select(c => new
+        {
+            id = c.Id,
+            code = c.Code,
+            discountKind = c.DiscountKind,
+            value = c.Value,
+            startsAt = c.StartsAt,
+            endsAt = c.EndsAt
+        })
+    });
+}).AllowAnonymous();
+
+v1.MapPost("/public/orders/history", async (CustomerHistoryLookupRequest req, RafeaDbContext db, CancellationToken ct) =>
+{
+    var digits = new string((req.Phone ?? "").Where(char.IsAsciiDigit).ToArray());
+    if (digits.Length != 11 || !digits.StartsWith("01"))
+        return Results.BadRequest(new { title = "اكتب رقم موبايل مصري صحيح (11 رقمًا يبدأ بـ 01)" });
+
+    var orders = await db.OnlineOrders
+        .Include(o => o.Lines)
+        .Where(o => o.Phone == digits)
+        .OrderByDescending(o => o.CreatedAt)
+        .Take(30)
+        .ToListAsync(ct);
+
+    return Results.Ok(orders.Select(o => new
+    {
+        id = o.Id,
+        code = o.Code,
+        status = o.Status.ToString(),
+        totalPiasters = o.TotalPiasters,
+        deliveryFeePiasters = o.DeliveryFeePiasters,
+        trackingToken = o.TrackingToken,
+        createdAt = o.CreatedAt,
+        lines = o.Lines.Select(l => new
+        {
+            itemId = l.ItemId,
+            itemNameAr = l.ItemNameAr,
+            quantity = l.Quantity,
+            unitPricePiasters = l.UnitPricePiasters,
+            lineTotalPiasters = l.LineTotalPiasters
+        }).ToList()
+    }));
+}).AllowAnonymous();
 
 if (Directory.Exists(primaryRoot))
 {
@@ -794,3 +1029,7 @@ if (Directory.Exists(primaryRoot))
 app.Run();
 
 public partial class Program { }
+
+public record AdminUserUpsertRequest(string? Name, string? Phone, string? Pin, bool IsActive, List<Guid>? RoleIds);
+public record UpdateRolePermissionsRequest(List<string>? PermissionKeys);
+public record CustomerHistoryLookupRequest(string? Phone);

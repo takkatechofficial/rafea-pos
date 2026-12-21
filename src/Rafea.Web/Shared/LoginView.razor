@@ -65,23 +65,29 @@
 
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--rf-line)">
             <div style="font-size:12px;color:var(--rf-ink-2);margin-bottom:8px;text-align:center">
-                تجربة دخول سريع (الرقم السري: <bdi class="num">1234</bdi>)
+                تجربة دخول سريع — ديمو (الرقم السري: <bdi class="num">1234</bdi>)
             </div>
-            <div style="display:flex;gap:8px">
-                <button type="button" class="rf-btn-secondary" style="flex:1;font-size:13px" @onclick="@(() => FillDemo("01013818318"))" disabled="@isBusy">
-                    كاشير (أحمد)
+            <div style="display:flex;gap:6px">
+                <button type="button" class="rf-btn-secondary" style="flex:1;font-size:12px" @onclick="@(() => FillDemo("01013818318"))" disabled="@isBusy">
+                    كاشير
                 </button>
-                <button type="button" class="rf-btn-secondary" style="flex:1;font-size:13px" @onclick="@(() => FillDemo("01000000001"))" disabled="@isBusy">
+                <button type="button" class="rf-btn-secondary" style="flex:1;font-size:12px" @onclick="@(() => FillDemo("01000000003"))" disabled="@isBusy">
+                    طيار
+                </button>
+                <button type="button" class="rf-btn-secondary" style="flex:1;font-size:12px" @onclick="@(() => FillDemo("01000000001"))" disabled="@isBusy">
                     مالك / مدير
                 </button>
             </div>
+        </div>
+        <div style="margin-top:10px;text-align:center">
+            <a href="store" style="font-size:13px;color:var(--rf-accent-ink);text-decoration:none;font-weight:600">العودة إلى المتجر الإلكتروني</a>
         </div>
     </div>
 </div>
 
 @code {
-    private string phone = "01013818318";
-    private string secret = "1234";
+    private string phone = "";
+    private string secret = "";
     private string deviceName = "كاشير 1";
     private string? error;
     private bool isBusy;

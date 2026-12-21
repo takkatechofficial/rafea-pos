@@ -20,6 +20,17 @@
 </div>
 
 <div class="rf-page-pad">
+    @if (!(Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || (Pos.CurrentSession?.User.Permissions?.Contains("settings.manage", StringComparer.OrdinalIgnoreCase) ?? false)))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">الإعدادات للمالك فقط</h2>
+            <p class="rf-empty-desc">ليس لديك صلاحية تعديل إعدادات المتجر أو الهوية — تواصل مع المالك.</p>
+            <a href="more" class="rf-btn-secondary" style="text-decoration:none;margin-top:8px">رجوع</a>
+        </div>
+    }
+    else
+    {
     @if (isLoading)
     {
         <div class="rf-skeleton-row"></div>
@@ -81,7 +92,9 @@
                     {
                         <input class="rf-input" type="password" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? string.Empty)" />
                     }
-                    else
+                
+    }
+    else
                     {
                         <input class="rf-input" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? string.Empty)" />
                     }

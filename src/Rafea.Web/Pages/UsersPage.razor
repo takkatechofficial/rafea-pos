@@ -1,0 +1,258 @@
+@page "/users"
+@using System.Net.Http.Headers
+@using System.Text.Json
+@inject HttpClient Http
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع"><RafeaIcon Name="back" /></a>
+        <div>
+            <h1 class="rf-topbar-title">المستخدمون والصلاحيات</h1>
+            <div class="rf-topbar-sub">تقدر تدي أي موظف أكثر من دور (مثل كاشير + طيار) وتعدّل أي صلاحيات</div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-chip active" @onclick="OpenNewUser">+ مستخدم جديد</button>
+    </div>
+</header>
+
+<div class="rf-page-pad" style="display:flex;flex-direction:column;gap:12px">
+    @if (!string.IsNullOrEmpty(statusMsg))
+    {
+        <div class="rf-badge @statusKind" style="padding:8px 12px">@statusMsg</div>
+    }
+
+    @if (showUserForm)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+            <h2 style="margin:0;font-size:16px">@(editingUserId is null ? "إضافة مستخدم جديد" : "تعديل المستخدم والصلاحيات")</h2>
+            <input class="rf-input" placeholder="الاسم (مثال: محمد)" @bind="formName" />
+            <input class="rf-input" placeholder="رقم الموبايل (01xxxxxxxxx)" @bind="formPhone" disabled="@(editingUserId is not null)" />
+            <input class="rf-input" placeholder="@(editingUserId is null ? "رمز الدخول (4 أرقام أو أكثر)" : "رمز دخول جديد (اختياري)")" @bind="formPin" />
+            <label style="display:flex;align-items:center;gap:8px;font-weight:600">
+                <input type="checkbox" @bind="formActive" />
+                <span>الحساب مفعّل</span>
+            </label>
+            <div>
+                <div style="font-weight:700;margin-bottom:6px">الأدوار (تقدر تختار أكثر من دور — مثلاً كاشير + طيار):</div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px">
+                    @foreach (var r in roles)
+                    {
+                        var rid = r.Id;
+                        var checkedRole = formRoleIds.Contains(rid);
+                        <label class="rf-chip @(checkedRole ? "active" : "")" style="cursor:pointer;display:flex;align-items:center;gap:6px">
+                            <input type="checkbox" checked="@checkedRole" @onchange="e => ToggleRole(rid, e.Value is bool b && b)" />
+                            <span>@r.DisplayNameAr (@r.Name)</span>
+                        </label>
+                    }
+                </div>
+            </div>
+            <div style="display:flex;gap:8px">
+                <button class="rf-btn-primary" style="flex:1" @onclick="SaveUserAsync">حفظ</button>
+                <button class="rf-btn-secondary" @onclick="() => showUserForm = false">إلغاء</button>
+            </div>
+        </div>
+    }
+
+    <div class="rf-card">
+        <h2 style="margin:0 0 10px 0;font-size:16px">الموظفون (@users.Count)</h2>
+        @foreach (var u in users)
+        {
+            <div class="rf-list-row" style="justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--rf-line);padding:10px 0">
+                <div>
+                    <div style="font-weight:700">@u.Name @(u.IsActive ? "" : " (معطّل)")</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)" class="num">@u.Phone</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
+                        @foreach (var rl in u.Roles)
+                        {
+                            <span class="rf-badge info">@rl.DisplayNameAr</span>
+                        }
+                    </div>
+                </div>
+                <button class="rf-chip" @onclick="() => EditUser(u)">تعديل</button>
+            </div>
+        }
+    </div>
+
+    <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+        <h2 style="margin:0;font-size:16px">تعديل صلاحيات الأدوار</h2>
+        <select class="rf-input" @onchange="OnSelectRole">
+            <option value="">اختر دورًا لتعديل صلاحياته...</option>
+            @foreach (var r in roles)
+            {
+                <option value="@r.Id">@r.DisplayNameAr (@r.Name)</option>
+            }
+        </select>
+
+        @if (selectedRoleId.HasValue)
+        {
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+                @foreach (var grp in permissions.GroupBy(p => p.GroupAr))
+                {
+                    <div style="flex:1 1 220px;border:1px solid var(--rf-line);border-radius:10px;padding:8px">
+                        <div style="font-weight:700;margin-bottom:6px;color:var(--rf-accent-ink)">@grp.Key</div>
+                        @foreach (var perm in grp)
+                        {
+                            var pk = perm.Key;
+                            var hasP = selectedPermKeys.Contains(pk);
+                            <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:4px;cursor:pointer">
+                                <input type="checkbox" checked="@hasP" @onchange="e => TogglePerm(pk, e.Value is bool b && b)" />
+                                <span>@perm.LabelAr</span>
+                            </label>
+                        }
+                    </div>
+                }
+            </div>
+            <button class="rf-btn-primary" @onclick="SaveRolePermissionsAsync">حفظ صلاحيات الدور</button>
+        }
+    </div>
+</div>
+
+@code {
+    private List<UserVm> users = new();
+    private List<RoleVm> roles = new();
+    private List<PermVm> permissions = new();
+    private string? statusMsg;
+    private string statusKind = "info";
+
+    private bool showUserForm;
+    private Guid? editingUserId;
+    private string formName = "";
+    private string formPhone = "";
+    private string formPin = "";
+    private bool formActive = true;
+    private HashSet<Guid> formRoleIds = new();
+
+    private Guid? selectedRoleId;
+    private HashSet<string> selectedPermKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync() => await LoadAllAsync();
+
+    private HttpRequestMessage MakeReq(HttpMethod method, string url, object? body = null)
+    {
+        var req = new HttpRequestMessage(method, url);
+        var tok = Pos.CurrentSession?.AccessToken;
+        if (!string.IsNullOrWhiteSpace(tok))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        if (body is not null)
+            req.Content = JsonContent.Create(body);
+        return req;
+    }
+
+    private async Task LoadAllAsync()
+    {
+        try
+        {
+            var ur = await Http.SendAsync(MakeReq(HttpMethod.Get, "/api/v1/admin/users"));
+            if (ur.IsSuccessStatusCode)
+                users = await ur.Content.ReadFromJsonAsync<List<UserVm>>() ?? new();
+
+            var rr = await Http.SendAsync(MakeReq(HttpMethod.Get, "/api/v1/admin/roles"));
+            if (rr.IsSuccessStatusCode)
+            {
+                var doc = await rr.Content.ReadFromJsonAsync<RolesPayload>();
+                roles = doc?.Roles ?? new();
+                permissions = doc?.Permissions ?? new();
+            }
+        }
+        catch (Exception ex)
+        {
+            statusKind = "danger";
+            statusMsg = $"تعذر التحميل: {ex.Message}";
+        }
+    }
+
+    private void OpenNewUser()
+    {
+        editingUserId = null;
+        formName = "";
+        formPhone = "";
+        formPin = "1234";
+        formActive = true;
+        formRoleIds = new();
+        showUserForm = true;
+    }
+
+    private void EditUser(UserVm u)
+    {
+        editingUserId = u.Id;
+        formName = u.Name;
+        formPhone = u.Phone;
+        formPin = "";
+        formActive = u.IsActive;
+        formRoleIds = u.RoleIds.ToHashSet();
+        showUserForm = true;
+    }
+
+    private void ToggleRole(Guid id, bool on)
+    {
+        if (on) formRoleIds.Add(id);
+        else formRoleIds.Remove(id);
+    }
+
+    private async Task SaveUserAsync()
+    {
+        var payload = new { Name = formName, Phone = formPhone, Pin = formPin, IsActive = formActive, RoleIds = formRoleIds.ToList() };
+        var res = editingUserId is null
+            ? await Http.SendAsync(MakeReq(HttpMethod.Post, "/api/v1/admin/users", payload))
+            : await Http.SendAsync(MakeReq(HttpMethod.Put, $"/api/v1/admin/users/{editingUserId}", payload));
+
+        if (res.IsSuccessStatusCode)
+        {
+            statusKind = "success";
+            statusMsg = "تم حفظ المستخدم وصلاحياته بنجاح";
+            showUserForm = false;
+            await LoadAllAsync();
+        }
+        else
+        {
+            statusKind = "danger";
+            statusMsg = "تأكد من الاسم ورقم الموبايل (11 رقمًا) ورمز الدخول";
+        }
+    }
+
+    private void OnSelectRole(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var rid))
+        {
+            selectedRoleId = rid;
+            var r = roles.FirstOrDefault(x => x.Id == rid);
+            selectedPermKeys = (r?.PermissionKeys ?? new()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        else
+        {
+            selectedRoleId = null;
+            selectedPermKeys.Clear();
+        }
+    }
+
+    private void TogglePerm(string key, bool on)
+    {
+        if (on) selectedPermKeys.Add(key);
+        else selectedPermKeys.Remove(key);
+    }
+
+    private async Task SaveRolePermissionsAsync()
+    {
+        if (!selectedRoleId.HasValue) return;
+        var res = await Http.SendAsync(MakeReq(HttpMethod.Put, $"/api/v1/admin/roles/{selectedRoleId}/permissions", new { PermissionKeys = selectedPermKeys.ToList() }));
+        if (res.IsSuccessStatusCode)
+        {
+            statusKind = "success";
+            statusMsg = "تم حفظ صلاحيات الدور بنجاح — سيسري التغيير عند إعادة تسجيل الدخول للموظف";
+            await LoadAllAsync();
+        }
+        else
+        {
+            statusKind = "danger";
+            statusMsg = "تعذر حفظ الصلاحيات";
+        }
+    }
+
+    private record RoleBadge(Guid Id, string Name, string DisplayNameAr);
+    private record UserVm(Guid Id, string Name, string Phone, bool IsActive, List<Guid> RoleIds, List<RoleBadge> Roles);
+    private record RoleVm(Guid Id, string Name, string DisplayNameAr, List<string> PermissionKeys);
+    private record PermVm(Guid Id, string Key, string LabelAr, string GroupAr);
+    private record RolesPayload(List<RoleVm> Roles, List<PermVm> Permissions);
+}

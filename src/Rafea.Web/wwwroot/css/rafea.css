@@ -1287,3 +1287,35 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .rf-main { padding-bottom: 0 !important; }
 }
 
+/* === v4 Mobile Audit Polish === */
+.rf-pos-grid, .rf-store-grid {
+  padding-bottom: 120px;
+}
+.rf-item-card .rf-add-btn, .rf-add-circle {
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
+.rf-item-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.6em;
+  line-height: 1.3;
+}
+.rf-tab-strip, .rf-chips-row {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  flex-wrap: nowrap !important;
+  scroll-snap-type: x proximity;
+}
+.rf-tab-strip::-webkit-scrollbar, .rf-chips-row::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 520px) {
+  .rf-pos-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+}

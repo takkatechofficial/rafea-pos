@@ -1,0 +1,117 @@
+@page "/suppliers"
+@using System.Net.Http.Headers
+@inject HttpClient Http
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع"><RafeaIcon Name="back" /></a>
+        <div>
+            <h1 class="rf-topbar-title">إدارة الموردين</h1>
+            <div class="rf-topbar-sub">دليل الموردين والتواصل السريع</div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-chip active" @onclick="() => showAdd = !showAdd">+ مورد جديد</button>
+    </div>
+</header>
+
+<div class="rf-page-pad" style="display:flex;flex-direction:column;gap:12px">
+    @if (!string.IsNullOrEmpty(msg))
+    {
+        <div class="rf-badge @msgKind" style="padding:8px 12px">@msg</div>
+    }
+
+    @if (showAdd)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+            <input class="rf-input" placeholder="اسم المورد / الشركة" @bind="newName" />
+            <input class="rf-input" placeholder="رقم الهاتف" @bind="newPhone" />
+            <input class="rf-input" placeholder="ملاحظات / العنوان (اختياري)" @bind="newNotes" />
+            <button class="rf-btn-primary" @onclick="AddSupplierAsync">حفظ المورد</button>
+        </div>
+    }
+
+    <div class="rf-card">
+        @if (suppliers.Count == 0)
+        {
+            <div style="color:var(--rf-ink-2);text-align:center;padding:18px">لا يوجد موردون مسجلون بعد</div>
+        }
+        else
+        {
+            @foreach (var s in suppliers)
+            {
+                <div class="rf-list-row" style="justify-content:space-between;align-items:center;border-bottom:1px solid var(--rf-line);padding:10px 0">
+                    <div>
+                        <div style="font-weight:700">@s.Name</div>
+                        <div style="font-size:12px;color:var(--rf-ink-2)" class="num">@(s.Phone ?? "بدون هاتف")</div>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(s.Phone))
+                    {
+                        <a href="tel:@s.Phone" class="rf-chip" style="text-decoration:none">اتصال</a>
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private List<SupplierVm> suppliers = new();
+    private bool showAdd;
+    private string newName = "";
+    private string newPhone = "";
+    private string newNotes = "";
+    private string? msg;
+    private string msgKind = "info";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private HttpRequestMessage MakeReq(HttpMethod m, string url, object? body = null)
+    {
+        var req = new HttpRequestMessage(m, url);
+        var tok = Pos.CurrentSession?.AccessToken;
+        if (!string.IsNullOrWhiteSpace(tok))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        if (body is not null)
+            req.Content = JsonContent.Create(body);
+        return req;
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var res = await Http.SendAsync(MakeReq(HttpMethod.Get, "/api/v1/suppliers"));
+            if (res.IsSuccessStatusCode)
+                suppliers = await res.Content.ReadFromJsonAsync<List<SupplierVm>>() ?? new();
+        }
+        catch { }
+    }
+
+    private async Task AddSupplierAsync()
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            msgKind = "danger";
+            msg = "اكتب اسم المورد الأول";
+            return;
+        }
+        var res = await Http.SendAsync(MakeReq(HttpMethod.Post, "/api/v1/suppliers", new { Name = newName.Trim(), Phone = newPhone.Trim(), Notes = newNotes.Trim() }));
+        if (res.IsSuccessStatusCode)
+        {
+            msgKind = "success";
+            msg = "تم إضافة المورد بنجاح";
+            newName = newPhone = newNotes = "";
+            showAdd = false;
+            await LoadAsync();
+        }
+        else
+        {
+            msgKind = "danger";
+            msg = "تعذر إضافة المورد — تأكد من الصلاحية";
+        }
+    }
+
+    private record SupplierVm(Guid Id, string Name, string? Phone);
+}

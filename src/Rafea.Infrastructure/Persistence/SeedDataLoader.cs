@@ -255,6 +255,12 @@ public static class SeedDataLoader
             db.Roles.Add(cashierRole);
             existingRoles["Cashier"] = cashierRole;
         }
+        if (!existingRoles.TryGetValue("Driver", out var driverRole))
+        {
+            driverRole = new Role { TenantId = tenantId, Name = "Driver", DisplayNameAr = "طيار", IsSystem = true, MaxDiscountPercent = 0 };
+            db.Roles.Add(driverRole);
+            existingRoles["Driver"] = driverRole;
+        }
 
         var existingLinks = await db.RolePermissions.ToListAsync();
         var linkSet = existingLinks.Select(rp => (rp.RoleId, rp.PermissionId)).ToHashSet();
@@ -275,6 +281,8 @@ public static class SeedDataLoader
         foreach (var key in GetCashierPermKeys())
             Grant(cashierRole, key);
 
+        Grant(driverRole, Perm.Orders);
+
         // Ensure demo Manager user exists for RBAC testing
         if (!await db.Users.AnyAsync(u => u.Phone == "01000000002"))
         {
@@ -290,6 +298,23 @@ public static class SeedDataLoader
             };
             db.Users.Add(mgrUser);
             db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = mgrUser.Id, RoleId = managerRole.Id });
+        }
+
+        // Ensure demo Driver (طيار) user exists
+        if (!await db.Users.AnyAsync(u => u.Phone == "01000000003"))
+        {
+            var drvHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
+            var drvUser = new User
+            {
+                TenantId = tenantId,
+                Name = "محمد (طيار)",
+                Phone = "01000000003",
+                PasswordHash = drvHash,
+                PinHash = drvHash,
+                IsActive = true
+            };
+            db.Users.Add(drvUser);
+            db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = drvUser.Id, RoleId = driverRole.Id });
         }
     }
 
@@ -340,8 +365,8 @@ public static class SeedDataLoader
 
     private static string[] GetCashierPermKeys() => new[]
     {
-        Perm.SalesCreate, Perm.SalesDiscount, Perm.ReturnsCreate, Perm.ItemsView,
-        Perm.ShiftOpen, Perm.ShiftClose, Perm.ShiftViewOwn
+        Perm.SalesCreate, Perm.SalesDiscount, Perm.ItemsView,
+        Perm.ShiftOpen, Perm.ShiftViewOwn
     };
 
     private static void SeedAuthAndFloat(RafeaDbContext db, Guid tenantId, Guid branchId)
@@ -361,7 +386,8 @@ public static class SeedDataLoader
         var ownerRole = new Role { TenantId = tenantId, Name = "Owner", DisplayNameAr = "مالك", IsSystem = true, MaxDiscountPercent = 100 };
         var managerRole = new Role { TenantId = tenantId, Name = "Manager", DisplayNameAr = "مدير", IsSystem = true, MaxDiscountPercent = 50 };
         var cashierRole = new Role { TenantId = tenantId, Name = "Cashier", DisplayNameAr = "كاشير", IsSystem = true, MaxDiscountPercent = 10 };
-        db.Roles.AddRange(ownerRole, managerRole, cashierRole);
+        var driverRole = new Role { TenantId = tenantId, Name = "Driver", DisplayNameAr = "طيار", IsSystem = true, MaxDiscountPercent = 0 };
+        db.Roles.AddRange(ownerRole, managerRole, cashierRole, driverRole);
 
         foreach (var p in perms.Values)
             db.RolePermissions.Add(new RolePermission { TenantId = tenantId, RoleId = ownerRole.Id, PermissionId = p.Id });
@@ -371,6 +397,8 @@ public static class SeedDataLoader
 
         foreach (var k in GetCashierPermKeys())
             db.RolePermissions.Add(new RolePermission { TenantId = tenantId, RoleId = cashierRole.Id, PermissionId = perms[k].Id });
+        if (perms.TryGetValue(Perm.Orders, out var ordersPerm))
+            db.RolePermissions.Add(new RolePermission { TenantId = tenantId, RoleId = driverRole.Id, PermissionId = ordersPerm.Id });
 
         // 3. Demo Users (Owner/Manager with PIN 1234, Cashier with pass 1234)
         var ownerHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
@@ -406,7 +434,18 @@ public static class SeedDataLoader
         db.Users.AddRange(ownerUser, managerUser, cashierUser);
         db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = ownerUser.Id, RoleId = ownerRole.Id });
         db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = managerUser.Id, RoleId = managerRole.Id });
+        var driverUser = new User
+        {
+            TenantId = tenantId,
+            Name = "محمد (طيار)",
+            Phone = "01000000003",
+            PasswordHash = pinHash,
+            PinHash = pinHash,
+            IsActive = true
+        };
+        db.Users.Add(driverUser);
         db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = cashierUser.Id, RoleId = cashierRole.Id });
+        db.UserRoles.Add(new UserRole { TenantId = tenantId, UserId = driverUser.Id, RoleId = driverRole.Id });
 
         // 4. Egyptian Denominations (Section 4ج exact table)
         var denoms = new (long Val, string Label, DenominationKind Kind, int Min, int Target, int Initial)[]

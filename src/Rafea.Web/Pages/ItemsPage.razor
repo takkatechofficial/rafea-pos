@@ -55,7 +55,7 @@ else
     <div class="rf-list">
         @foreach (var item in items)
         {
-            <div class="rf-list-row" @onclick="() => OpenEditItem(item)">
+            <div class="rf-list-row" style="cursor:pointer" @onclick="() => OpenEditItem(item)" title="اضغط للتعديل">
                 <div class="rf-item-thumb">
                     @if (!string.IsNullOrEmpty(item.ImageUrl))
                     {

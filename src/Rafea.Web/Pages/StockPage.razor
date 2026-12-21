@@ -18,6 +18,16 @@
 </div>
 
 <div class="rf-page-pad">
+    @if (!(Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || (Pos.CurrentSession?.User.Permissions?.Contains("stock.view", StringComparer.OrdinalIgnoreCase) ?? false)))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">ليس لديك صلاحية عرض المخزون</h2>
+            <p class="rf-empty-desc">هذه الصفحة تحتاج صلاحية (stock.view) — تواصل مع المدير لتفعيلها لحسابك.</p>
+        </div>
+    }
+    else
+    {
     @if (tab is "levels" or "low")
     {
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
@@ -80,7 +90,9 @@
                 <div class="rf-list-row">
                     <div style="flex:1">
                         <div class="rf-cart-name">@c.Name</div>
-                        <div class="rf-cart-meta">@c.Status · @c.Lines.Count أصناف</div>
+                        <div class="rf-cart-met
+    }
+a">@c.Status · @c.Lines.Count أصناف</div>
                     </div>
                     @if (c.Status != "Approved")
                     {
