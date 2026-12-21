@@ -293,7 +293,7 @@ public static class SeedDataLoader
                 Name = "كريم (مدير فرع)",
                 Phone = "01000000002",
                 PasswordHash = mgrHash,
-                PinHash = mgrHash,
+                cashierHash = mgrHash,
                 IsActive = true
             };
             db.Users.Add(mgrUser);
@@ -310,7 +310,7 @@ public static class SeedDataLoader
                 Name = "محمد (طيار)",
                 Phone = "01000000003",
                 PasswordHash = drvHash,
-                PinHash = drvHash,
+                cashierHash = drvHash,
                 IsActive = true
             };
             db.Users.Add(drvUser);
@@ -411,7 +411,7 @@ public static class SeedDataLoader
             Name = "الحاج محمد (المالك)",
             Phone = "01000000001",
             PasswordHash = ownerHash,
-            PinHash = ownerHash,
+            cashierHash = ownerHash,
             IsActive = true
         };
         var managerUser = new User
@@ -420,7 +420,7 @@ public static class SeedDataLoader
             Name = "كريم (مدير فرع)",
             Phone = "01000000002",
             PasswordHash = managerHash,
-            PinHash = managerHash,
+            cashierHash = managerHash,
             IsActive = true
         };
         var cashierUser = new User
@@ -439,8 +439,8 @@ public static class SeedDataLoader
             TenantId = tenantId,
             Name = "محمد (طيار)",
             Phone = "01000000003",
-            PasswordHash = pinHash,
-            PinHash = pinHash,
+            PasswordHash = cashierHash,
+            cashierHash = cashierHash,
             IsActive = true
         };
         db.Users.Add(driverUser);
