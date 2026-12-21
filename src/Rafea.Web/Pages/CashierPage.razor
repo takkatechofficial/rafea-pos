@@ -1195,7 +1195,7 @@
                 sb.AppendLine($"• {ln.ItemNameAr} × {ln.Quantity:0.##} = {MoneyHelper.FormatEgp(ln.LineTotalPiasters)} ج");
             sb.AppendLine("----------------");
             sb.AppendLine($"الإجمالي (شامل الضريبة): {MoneyHelper.FormatEgp(completedSale.TotalPiasters)} ج.م");
-            sb.AppendLine($"الضريبة المضمّنة: {MoneyHelper.FormatEgp(completedSale.TaxPiasters)} ج.م");
+            sb.AppendLine($"الضريبة المضمّنة: {MoneyHelper.FormatEgp(completedSale.TaxTotalPiasters)} ج.م");
             sb.AppendLine("شكرًا لتعاملكم معنا!");
             var waIntl = "20" + digits.Substring(1);
             var waUrl = $"https://wa.me/{waIntl}?text={Uri.EscapeDataString(sb.ToString())}";

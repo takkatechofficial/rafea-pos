@@ -196,6 +196,8 @@ static void ApplyCacheHeaders(StaticFileResponseContext ctx)
 }
 
 
+var v1 = app.MapGroup("/api/v1");
+
 // --- Admin Users, Multi-Roles & Permissions Management ---
 v1.MapGet("/admin/users", async (RafeaDbContext db, CancellationToken ct) =>
 {
@@ -472,7 +474,6 @@ app.MapGet("/health", () => Results.Ok(new
     time = DateTimeOffset.UtcNow
 })).AllowAnonymous();
 
-var v1 = app.MapGroup("/api/v1");
 
 // --- Auth & Manager PIN ---
 v1.MapPost("/auth/login", async (LoginRequest req, IAuthService auth, HttpContext ctx, CancellationToken ct) =>

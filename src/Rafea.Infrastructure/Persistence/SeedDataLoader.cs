@@ -403,7 +403,7 @@ public static class SeedDataLoader
         // 3. Demo Users (Owner/Manager with PIN 1234, Cashier with pass 1234)
         var ownerHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
         var managerHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
-        var PinHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
+        var cashierHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
 
         var ownerUser = new User
         {
