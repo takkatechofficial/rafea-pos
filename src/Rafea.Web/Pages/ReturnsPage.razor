@@ -1,0 +1,115 @@
+@page "/returns"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">←</a>
+        <h1 class="rf-topbar-title">المرتجعات</h1>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    @if (selectedSale is null)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+            <div class="rf-label">اختر فاتورة لعمل مرتجع</div>
+            @if (sales.Count == 0)
+            {
+                <div style="color:var(--rf-ink-2);font-size:14px">مفيش فواتير مكتملة حتى الآن.</div>
+            }
+            else
+            {
+                <div class="rf-list" style="border-radius:12px">
+                    @foreach (var s in sales)
+                    {
+                        <div class="rf-list-row" @onclick="() => SelectSale(s)">
+                            <div style="flex:1">
+                                <div class="rf-cart-name num">@s.InvoiceNumber</div>
+                                <div class="rf-cart-meta">@s.Lines.Count أصناف · @s.Status</div>
+                            </div>
+                            <div class="num" style="font-weight:700">@MoneyHelper.FormatEgp(s.TotalPiasters)</div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <h2 style="margin:0;font-size:18px">فاتورة <span class="num">@selectedSale.InvoiceNumber</span></h2>
+                <button class="rf-btn-secondary" style="height:36px" @onclick="() => selectedSale = null">تغيير</button>
+            </div>
+
+            @foreach (var l in selectedSale.Lines)
+            {
+                var qty = returnQtys.GetValueOrDefault(l.Id);
+                <div class="rf-list-row" style="min-height:60px;padding:6px 0">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@l.ItemNameAr</div>
+                        <div class="rf-cart-meta">مباع: <bdi class="num">@l.Quantity</bdi> × <bdi class="num">@MoneyHelper.FormatNumber(l.UnitPricePiasters)</bdi></div>
+                    </div>
+                    <div class="rf-qty-control">
+                        <button class="rf-qty-btn" @onclick="() => returnQtys[l.Id] = Math.Max(0, qty - 1)">−</button>
+                        <span class="rf-qty-val num">@qty</span>
+                        <button class="rf-qty-btn" @onclick="() => returnQtys[l.Id] = Math.Min(l.Quantity, qty + 1)">+</button>
+                    </div>
+                </div>
+            }
+
+            <div class="rf-field">
+                <label class="rf-label">سبب المرتجع (إجباري)</label>
+                <select class="rf-input" @bind="reason">
+                    <option value="العميل غيّر رأيه">العميل غيّر رأيه</option>
+                    <option value="صنف تالف">صنف تالف</option>
+                    <option value="خطأ سعر">خطأ سعر</option>
+                    <option value="صلاحية">صلاحية</option>
+                    <option value="أخرى">أخرى</option>
+                </select>
+            </div>
+
+            <button class="rf-btn-primary rf-btn-full" @onclick="SubmitReturnAsync">تأكيد المرتجع وإعادة المخزون</button>
+        </div>
+    }
+</div>
+
+@code {
+    private List<SaleResponseDto> sales = new();
+    private SaleResponseDto? selectedSale;
+    private Dictionary<Guid, decimal> returnQtys = new();
+    private string reason = "العميل غيّر رأيه";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var res = await Api.GetSalesAsync(1, 20);
+        if (res.Ok && res.Data is not null)
+            sales = res.Data.Items.Where(s => s.Status == "Completed").ToList();
+    }
+
+    private void SelectSale(SaleResponseDto s)
+    {
+        selectedSale = s;
+        returnQtys = s.Lines.ToDictionary(l => l.Id, _ => 0m);
+    }
+
+    private async Task SubmitReturnAsync()
+    {
+        if (selectedSale is null) return;
+        var lines = returnQtys.Where(kv => kv.Value > 0).Select(kv => new ReturnLineInput(kv.Key, kv.Value)).ToList();
+        if (lines.Count == 0) { Pos.ShowToast("حدد كمية واحدة على الأقل", "warning"); return; }
+
+        var res = await Api.CreateReturnAsync(new CreateReturnRequest(selectedSale.Id, reason, "cash", lines));
+        if (res.Ok && res.Data is not null)
+        {
+            Pos.ShowToast($"تم تسجيل المرتجع بمبلغ {MoneyHelper.FormatEgp(res.Data.TotalPiasters)}", "success");
+            selectedSale = null;
+            await Pos.RefreshShiftAsync();
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر تسجيل المرتجع", "danger");
+        }
+    }
+}

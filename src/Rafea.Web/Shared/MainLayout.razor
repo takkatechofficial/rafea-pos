@@ -1,0 +1,120 @@
+@inherits LayoutComponentBase
+@inject PosStateService Pos
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="rf-shell">
+    @if (Pos.IsOffline || Pos.PendingOutboxCount > 0)
+    {
+        <div class="rf-offline-bar" role="status">
+            <span>لا يوجد اتصال — سيتم مزامنة الفواتير المعلقة (@Pos.PendingOutboxCount)</span>
+            @if (Pos.PendingOutboxCount > 0)
+            {
+                <button class="rf-offline-sync-btn" @onclick="() => Pos.TrySyncOutboxAsync()">مزامنة</button>
+            }
+        </div>
+    }
+
+    @if (!initialized)
+    {
+        <div class="rf-boot">
+            <div class="rf-boot-logo">ر</div>
+            <div class="rf-boot-title">سوبر ماركت الرافع</div>
+            <div class="rf-skeleton-row"></div>
+            <div class="rf-skeleton-row"></div>
+        </div>
+    }
+    else if (Pos.CurrentSession is null && !IsPublicRoute)
+    {
+        <LoginView />
+    }
+    else
+    {
+        <main class="rf-main" style="@(Pos.CurrentSession is null ? "padding-bottom:0" : "")">
+            @Body
+        </main>
+
+        @if (Pos.CurrentSession is not null && !IsPrintRoute)
+        {
+            <nav class="rf-navbar" aria-label="التنقل الرئيسي">
+                <NavLink href="/" Match="NavLinkMatch.All" class="rf-nav-item">
+                    <RafeaIcon Name="pos" />
+                    <span>الكاشير</span>
+                </NavLink>
+                @if (IsOwnerOrManager)
+                {
+                    <NavLink href="items" class="rf-nav-item">
+                        <RafeaIcon Name="package" />
+                        <span>الأصناف</span>
+                    </NavLink>
+                }
+                <NavLink href="held" class="rf-nav-item">
+                    @if (Pos.HeldCount > 0)
+                    {
+                        <span class="rf-nav-badge">@Pos.HeldCount</span>
+                    }
+                    <RafeaIcon Name="clock" />
+                    <span>المعلّقة</span>
+                </NavLink>
+                <NavLink href="shift" class="rf-nav-item">
+                    <RafeaIcon Name="chart" />
+                    <span>الوردية</span>
+                </NavLink>
+                @if (IsOwnerOrManager)
+                {
+                    <NavLink href="more" class="rf-nav-item">
+                        <RafeaIcon Name="more" />
+                        <span>المزيد</span>
+                    </NavLink>
+                }
+            </nav>
+        }
+    }
+
+    @if (!string.IsNullOrEmpty(Pos.ToastMessage))
+    {
+        <div class="rf-toast @Pos.ToastKind" role="status">
+            <span>@Pos.ToastMessage</span>
+        </div>
+    }
+</div>
+
+@code {
+    private bool initialized;
+
+    private bool IsPrintRoute
+    {
+        get
+        {
+            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].TrimStart('/').ToLowerInvariant();
+            return rel.StartsWith("print/");
+        }
+    }
+
+    private bool IsOwnerOrManager =>
+        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager";
+
+    private bool IsPublicRoute
+    {
+        get
+        {
+            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].TrimStart('/').ToLowerInvariant();
+            return rel.StartsWith("store") || rel.StartsWith("t/") || rel.StartsWith("track")
+                  || rel.StartsWith("refund") || rel.StartsWith("privacy") || rel.StartsWith("terms");
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Pos.Changed += OnStateChanged;
+        await Pos.InitializeAsync();
+        initialized = true;
+    }
+
+    private void OnStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Pos.Changed -= OnStateChanged;
+    }
+}

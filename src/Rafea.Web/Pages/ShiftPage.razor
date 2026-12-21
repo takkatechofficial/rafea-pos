@@ -1,0 +1,331 @@
+@page "/shift"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <h1 class="rf-topbar-title">الوردية والفكة وتقرير Z</h1>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    @if (isLoading)
+    {
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    }
+    else if (closedReport is not null)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <h2 style="margin:0;font-size:20px">تقرير Z — وردية @closedReport.ShiftNumber</h2>
+                <span class="rf-badge success">مقفولة</span>
+            </div>
+            <div class="rf-grid-2">
+                <div><div class="rf-label">إجمالي المبيعات</div><div class="num" style="font-size:20px;font-weight:700">@MoneyHelper.FormatEgp(closedReport.TotalSalesPiasters)</div></div>
+                <div><div class="rf-label">عدد الفواتير</div><div class="num" style="font-size:20px;font-weight:700">@closedReport.SalesCount</div></div>
+                <div><div class="rf-label">النقد المتوقع</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(closedReport.ExpectedCashPiasters)</div></div>
+                <div><div class="rf-label">النقد الفعلي</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(closedReport.CountedCashPiasters ?? 0)</div></div>
+            </div>
+            <div style="padding:12px;border-radius:12px;background:@((closedReport.DifferencePiasters ?? 0) == 0 ? "var(--rf-success-bg)" : "var(--rf-danger-bg)");color:@((closedReport.DifferencePiasters ?? 0) == 0 ? "var(--rf-success)" : "var(--rf-danger)");font-weight:700;display:flex;justify-content:space-between">
+                <span>الفرق</span>
+                <span class="num">@MoneyHelper.FormatEgp(closedReport.DifferencePiasters ?? 0)</span>
+            </div>
+            <button class="rf-btn-primary rf-btn-full" @onclick="() => PrepareOpenAsync()">فتح وردية جديدة</button>
+        </div>
+    }
+    else if (shift is null)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <h2 style="margin:0;font-size:20px">فتح وردية — عدّ الفئات</h2>
+                <button class="rf-chip @(isQuickEstimate ? "active" : "")" @onclick="() => isQuickEstimate = !isQuickEstimate">عدّ سريع</button>
+            </div>
+
+            @if (isQuickEstimate)
+            {
+                <div class="rf-field">
+                    <label class="rf-label">العهدة الافتتاحية (ج.م — توزيع تقديري)</label>
+                    <input class="rf-input num" style="text-align:right" type="number" step="10" inputmode="decimal" @bind="openingCashEgp" />
+                </div>
+            }
+            else
+            {
+                <div class="rf-list" style="border-radius:12px;overflow:hidden">
+                    @for (int idx = 0; idx < openDenoms.Count; idx++)
+                    {
+                        var i = idx;
+                        var d = openDenoms[i];
+                        var below = d.Count < d.MinCount;
+                        <div class="rf-list-row" style="min-height:56px;padding:6px 12px">
+                            <div style="flex:1">
+                                <div style="font-weight:700">@d.LabelAr</div>
+                                <div style="font-size:11px;color:@(below ? "var(--rf-danger)" : "var(--rf-ink-2)")">
+                                    الحد الأدنى: <span class="num">@d.MinCount</span>
+                                </div>
+                            </div>
+                            <div class="rf-qty-control">
+                                <button class="rf-qty-btn" @onclick="() => openDenoms[i] = d with { Count = Math.Max(0, d.Count - 1) }">−</button>
+                                <span class="rf-qty-val num">@d.Count</span>
+                                <button class="rf-qty-btn" @onclick="() => openDenoms[i] = d with { Count = d.Count + 1 }">+</button>
+                            </div>
+                            <div class="num" style="min-width:72px;text-align:end;font-weight:700">
+                                @MoneyHelper.FormatNumber(d.ValuePiasters * d.Count)
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 4px">
+                    <span class="rf-label">إجمالي العهدة</span>
+                    <span class="rf-total-big num" style="font-size:28px">@MoneyHelper.FormatEgp(OpenDenomsTotal)</span>
+                </div>
+            }
+
+            @if (!string.IsNullOrEmpty(openFloatError))
+            {
+                <div class="rf-badge danger" style="padding:10px 12px;border-radius:10px;font-size:13px">@openFloatError</div>
+                <div class="rf-field">
+                    <label class="rf-label">الرقم السري للمدير لفتح وردية بعهدة ناقصة (1234)</label>
+                    <input class="rf-input num" style="text-align:right" type="password" inputmode="numeric" placeholder="••••" @bind="openManagerPin" />
+                </div>
+            }
+
+            <button class="rf-btn-primary rf-btn-full" @onclick="OpenShiftAsync">ابدأ الوردية</button>
+        </div>
+    }
+    else
+    {
+        <div class="rf-card">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <div class="rf-label">إجمالي مبيعات الوردية <span class="num">@shift.ShiftNumber</span></div>
+                @if (floatStatus is not null)
+                {
+                    <span class="rf-badge @(floatStatus.HasLowFloat ? "warning" : "success")">
+                        قدرة الفكة: @floatStatus.FloatCapacitySales عملية
+                    </span>
+                }
+            </div>
+            <div class="rf-total-big num">@MoneyHelper.FormatNumber(shift.TotalSalesPiasters) <span class="rf-total-curr">ج.م</span></div>
+            <div style="font-size:13px;color:var(--rf-ink-2);margin-top:4px">
+                @shift.SalesCount فواتير · متوسط <bdi class="num">@MoneyHelper.FormatEgp(shift.AverageSalePiasters)</bdi>
+            </div>
+        </div>
+
+        <div class="rf-grid-2">
+            <div class="rf-card"><div class="rf-label">نقدي</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(shift.CashSalesPiasters)</div></div>
+            <div class="rf-card"><div class="rf-label">فيزا</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(shift.CardSalesPiasters)</div></div>
+            <div class="rf-card"><div class="rf-label">محفظة</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(shift.WalletSalesPiasters)</div></div>
+            <div class="rf-card"><div class="rf-label">الضريبة 14%</div><div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatEgp(shift.TotalTaxPiasters)</div></div>
+        </div>
+
+        @if (floatStatus is not null)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+                <h2 style="margin:0;font-size:17px">رصيد الفكة في الدرج الآن</h2>
+                @foreach (var w in floatStatus.WarningsAr)
+                {
+                    <div class="rf-badge warning" style="padding:6px 10px;border-radius:8px">@w</div>
+                }
+                <div class="rf-list" style="border-radius:12px;overflow:hidden">
+                    @for (int idx = 0; idx < closeDenoms.Count; idx++)
+                    {
+                        var i = idx;
+                        var d = closeDenoms[i];
+                        var expected = floatStatus.Denominations.FirstOrDefault(x => x.ValuePiasters == d.ValuePiasters)?.Count ?? 0;
+                        var diffCount = d.Count - expected;
+                        <div class="rf-list-row" style="min-height:56px;padding:6px 12px">
+                            <div style="flex:1">
+                                <div style="font-weight:700">@d.LabelAr</div>
+                                <div style="font-size:11px;color:var(--rf-ink-2)">
+                                    متوقع: <span class="num">@expected</span>
+                                    @if (diffCount != 0)
+                                    {
+                                        <span style="color:var(--rf-danger)"> (فرق @(diffCount > 0 ? $"+{diffCount}" : diffCount.ToString()))</span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="rf-qty-control">
+                                <button class="rf-qty-btn" @onclick="() => closeDenoms[i] = d with { Count = Math.Max(0, d.Count - 1) }">−</button>
+                                <span class="rf-qty-val num">@d.Count</span>
+                                <button class="rf-qty-btn" @onclick="() => closeDenoms[i] = d with { Count = d.Count + 1 }">+</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (changeRequests.Count > 0)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <h2 style="margin:0;font-size:17px">طلبات الفكة</h2>
+                @foreach (var cr in changeRequests.Take(5))
+                {
+                    <div class="rf-list-row" style="min-height:56px;padding:6px 0">
+                        <div style="flex:1">
+                            <div style="font-weight:600">من: @cr.RequestedBy</div>
+                            <div style="font-size:12px;color:var(--rf-ink-2)">
+                                @cr.RequestedAt.ToLocalTime().ToString("HH:mm")
+                                @if (cr.DelaySeconds.HasValue)
+                                {
+                                    <span>· استُلمت خلال <bdi class="num">@cr.DelaySeconds</bdi> ثانية</span>
+                                }
+                            </div>
+                        </div>
+                        @if (cr.Status != "Delivered")
+                        {
+                            <button class="rf-btn-secondary" style="height:38px" @onclick="() => DeliverChangeAsync(cr.Id)">تأكيد التسليم</button>
+                        }
+                        else
+                        {
+                            <span class="rf-badge success">تم التسليم</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="rf-label">النقد المتوقع في الدرج</span>
+                <span class="num" style="font-size:24px;font-weight:700">@MoneyHelper.FormatEgp(shift.ExpectedCashPiasters)</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="rf-label">النقد الفعلي (مجموع الفئات)</span>
+                <span class="num" style="font-size:20px;font-weight:700">@MoneyHelper.FormatEgp(CloseDenomsTotal)</span>
+            </div>
+            @{
+                var diff = CloseDenomsTotal - shift.ExpectedCashPiasters;
+            }
+            <div style="display:flex;justify-content:space-between;font-weight:700;color:@(diff == 0 ? "var(--rf-success)" : "var(--rf-danger)")">
+                <span>الفرق المباشر</span>
+                <span class="num">@MoneyHelper.FormatEgp(diff)</span>
+            </div>
+            <button class="rf-btn-primary rf-btn-full" @onclick="CloseShiftAsync">قفل الوردية وإصدار تقرير Z</button>
+        </div>
+    }
+</div>
+
+@code {
+    private ShiftSummaryDto? shift;
+    private ShiftSummaryDto? closedReport;
+    private ShiftFloatStatusDto? floatStatus;
+    private List<DenominationCountDto> openDenoms = new();
+    private List<DenominationCountDto> closeDenoms = new();
+    private List<ChangeRequestDto> changeRequests = new();
+    private bool isLoading = true;
+    private bool isQuickEstimate;
+    private decimal openingCashEgp = 1500m;
+    private string? openFloatError;
+    private string openManagerPin = string.Empty;
+
+    private long OpenDenomsTotal => openDenoms.Sum(d => d.ValuePiasters * d.Count);
+    private long CloseDenomsTotal => closeDenoms.Count > 0
+        ? closeDenoms.Sum(d => d.ValuePiasters * d.Count)
+        : (shift?.ExpectedCashPiasters ?? 0);
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        var res = await Api.GetCurrentShiftAsync();
+        if (res.Ok && res.Data is not null)
+        {
+            shift = res.Data;
+            var fl = await Api.GetShiftFloatAsync(shift.Id);
+            if (fl.Ok && fl.Data is not null)
+            {
+                floatStatus = fl.Data;
+                closeDenoms = fl.Data.Denominations.Select(d => d with { }).ToList();
+            }
+            var crs = await Api.GetChangeRequestsAsync();
+            if (crs.Ok && crs.Data is not null) changeRequests = crs.Data;
+        }
+        else
+        {
+            shift = null;
+            await LoadOpenDenomsAsync();
+        }
+        isLoading = false;
+    }
+
+    private async Task PrepareOpenAsync()
+    {
+        closedReport = null;
+        await LoadOpenDenomsAsync();
+    }
+
+    private async Task LoadOpenDenomsAsync()
+    {
+        var d = await Api.GetDenominationsAsync();
+        if (d.Ok && d.Data is not null) openDenoms = d.Data;
+    }
+
+    private async Task OpenShiftAsync()
+    {
+        openFloatError = null;
+        string? elevatedToken = null;
+        if (!string.IsNullOrWhiteSpace(openManagerPin))
+        {
+            var el = await Api.ElevateAsync(new ElevatePermissionRequest("shift.open_short", openManagerPin));
+            if (!el.Ok)
+            {
+                openFloatError = el.Problem?.Title ?? "الرقم السري للمدير غلط";
+                return;
+            }
+            elevatedToken = el.Data!.ElevatedToken;
+        }
+
+        var req = new OpenShiftWithFloatRequest(
+            OpeningCashPiasters: isQuickEstimate ? MoneyHelper.ToPiasters(openingCashEgp) : OpenDenomsTotal,
+            FloatLines: isQuickEstimate ? null : openDenoms.Select(d => new DenominationInput(d.ValuePiasters, d.Count)).ToList(),
+            IsQuickEstimate: isQuickEstimate,
+            ElevatedToken: elevatedToken);
+
+        var res = await Api.OpenShiftWithFloatAsync(req);
+        if (res.Ok && res.Data is not null)
+        {
+            openManagerPin = string.Empty;
+            await Pos.RefreshShiftAsync();
+            await LoadAsync();
+            Pos.ShowToast("تم فتح الوردية", "success");
+        }
+        else
+        {
+            openFloatError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر فتح الوردية";
+        }
+    }
+
+    private async Task CloseShiftAsync()
+    {
+        if (shift is null) return;
+        var req = new CloseShiftWithFloatRequest(
+            CountedCashPiasters: CloseDenomsTotal,
+            CountedLines: closeDenoms.Select(d => new DenominationInput(d.ValuePiasters, d.Count)).ToList());
+
+        var res = await Api.CloseShiftWithFloatAsync(shift.Id, req);
+        if (res.Ok && res.Data is not null)
+        {
+            closedReport = res.Data;
+            shift = null;
+            await Pos.RefreshShiftAsync();
+            Pos.ShowToast("تم قفل الوردية وإصدار تقرير Z", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر قفل الوردية", "danger");
+        }
+    }
+
+    private async Task DeliverChangeAsync(Guid id)
+    {
+        var res = await Api.DeliverChangeRequestAsync(id);
+        if (res.Ok)
+        {
+            await LoadAsync();
+            await Pos.RefreshFloatAsync();
+            Pos.ShowToast("تم تأكيد تسليم الفكة", "success");
+        }
+    }
+}

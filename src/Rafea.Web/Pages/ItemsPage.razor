@@ -1,0 +1,431 @@
+@page "/items"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <h1 class="rf-topbar-title">الأصناف</h1>
+        <span class="rf-badge neutral">@totalCount</span>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="OpenNewItem" aria-label="إضافة صنف جديد" style="background:var(--rf-accent);color:var(--rf-ink-1);border-radius:12px;width:44px;height:44px">
+            <svg class="rf-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+    </div>
+</header>
+
+<div class="rf-chips-row">
+    <button class="rf-chip @(activeFilter == "all" ? "active" : "")" @onclick='() => SetFilter("all")'>الكل</button>
+    <button class="rf-chip @(activeFilter == "favorite" ? "active" : "")" @onclick='() => SetFilter("favorite")'>مفضلة</button>
+    <button class="rf-chip @(activeFilter == "low" ? "active" : "")" @onclick='() => SetFilter("low")'>تحت الحد</button>
+    <button class="rf-chip @(activeFilter == "expiring" ? "active" : "")" @onclick='() => SetFilter("expiring")'>قرب ينتهي</button>
+</div>
+
+<div style="padding:0 16px 12px">
+    <input class="rf-input-search" type="search" placeholder="ابحث بالاسم العربي أو الإنجليزي أو الباركود..."
+           @bind="searchQuery" @bind:event="oninput" @bind:after="LoadItemsAsync" />
+</div>
+
+@if (isLoading)
+{
+    <div class="rf-page-pad">
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    </div>
+}
+else if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="rf-empty">
+        <p class="rf-empty-title">@errorMessage</p>
+        <button class="rf-btn-primary" @onclick="LoadItemsAsync">جرّب تاني</button>
+    </div>
+}
+else if (items.Count == 0)
+{
+    <div class="rf-empty">
+        <svg class="rf-icon rf-icon-lg" style="color:var(--rf-ink-3)" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+        <h2 class="rf-empty-title">مفيش أصناف مطابقة</h2>
+        <p class="rf-empty-desc">جرّب بحث تاني أو أضف أول صنف الآن.</p>
+        <button class="rf-btn-primary" @onclick="OpenNewItem">إضافة صنف</button>
+    </div>
+}
+else
+{
+    <div class="rf-list">
+        @foreach (var item in items)
+        {
+            <div class="rf-list-row" @onclick="() => OpenEditItem(item)">
+                <div class="rf-item-thumb">
+                    @if (!string.IsNullOrEmpty(item.ImageUrl))
+                    {
+                        <img src="@item.ImageUrl" alt="@item.NameAr" loading="lazy" style="width:44px;height:44px;border-radius:12px;object-fit:cover" />
+                    }
+                    else
+                    {
+                        @(item.NameAr.Length > 0 ? item.NameAr[0] : 'ص')
+                    }
+                </div>
+                <div style="flex:1;min-width:0">
+                    <div class="rf-cart-name">@item.NameAr</div>
+                    <div class="rf-cart-meta">
+                        <span>@item.CategoryNameAr</span>
+                        @if (item.Barcodes.Count > 0)
+                        {
+                            <span>· <bdi class="num">@item.Barcodes[0].Barcode</bdi></span>
+                        }
+                        else if (!string.IsNullOrEmpty(item.PluCode))
+                        {
+                            <span>· PLU <bdi class="num">@item.PluCode</bdi></span>
+                        }
+                        @if (item.Prices.HalfWholesaleIsAutoDerived)
+                        {
+                            <span class="rf-badge info">نص جملة محسوب</span>
+                        }
+                    </div>
+                </div>
+                <div style="text-align:end;flex-shrink:0">
+                    <div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatNumber(item.Prices.RetailPiasters)</div>
+                    <div style="font-size:11px;font-weight:600;color:@(item.StockQuantity <= 0 ? "var(--rf-danger)" : item.StockQuantity <= item.ReorderLevel ? "var(--rf-warning)" : "var(--rf-success)")">
+                        @(item.StockQuantity <= 0 ? "خلص" : $"{MoneyHelper.FormatQuantity(item.StockQuantity, item.IsWeighed)} {item.BaseUnit}")
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+<!-- Screen 14: Full-screen Item Form Sheet -->
+@if (showItemForm)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showItemForm = false">
+        <div class="rf-sheet full" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">@(editingItem is null ? "صنف جديد" : "تعديل الصنف")</h2>
+                <button class="rf-icon-btn" @onclick="() => showItemForm = false" aria-label="إغلاق">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-tabs">
+                    <button class="rf-tab @(activeTab == "basic" ? "active" : "")" @onclick='() => activeTab = "basic"'>أساسي</button>
+                    <button class="rf-tab @(activeTab == "prices" ? "active" : "")" @onclick='() => activeTab = "prices"'>الأسعار</button>
+                    <button class="rf-tab @(activeTab == "stock" ? "active" : "")" @onclick='() => activeTab = "stock"'>المخزون</button>
+                    <button class="rf-tab @(activeTab == "barcodes" ? "active" : "")" @onclick='() => activeTab = "barcodes"'>باركودات</button>
+                </div>
+
+                @if (activeTab == "basic")
+                {
+                    <div class="rf-field">
+                        <label class="rf-label">الاسم العربي *</label>
+                        <input class="rf-input" @bind="fNameAr" placeholder="مثال: لبن جهينة 1 لتر" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">الاسم الإنجليزي (اختياري)</label>
+                        <input class="rf-input" dir="ltr" @bind="fNameEn" />
+                    </div>
+                    <div class="rf-grid-2">
+                        <div class="rf-field">
+                            <label class="rf-label">القسم</label>
+                            <select class="rf-input" @bind="fCategoryIdStr">
+                                <option value="">عام</option>
+                                @foreach (var cat in categories)
+                                {
+                                    <option value="@cat.Id">@cat.NameAr</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="rf-field">
+                            <label class="rf-label">الوحدة الأساسية *</label>
+                            <input class="rf-input" @bind="fBaseUnit" />
+                        </div>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;min-height:48px">
+                        <input type="checkbox" @bind="fIsWeighed" />
+                        <span>صنف بالوزن (ميزان — 3 منازل عشرية)</span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:8px;min-height:48px">
+                        <input type="checkbox" @bind="fIsFavorite" />
+                        <span>إظهار في المفضلة السريعة بالكاشير</span>
+                    </label>
+                }
+                else if (activeTab == "prices")
+                {
+                    <div class="rf-field">
+                        <label class="rf-label">سعر الشراء / التكلفة (ج.م)</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="fCostEgp" @bind:event="oninput" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">سعر البيع قطاعي (ج.م) *</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="fRetailEgp" @bind:event="oninput" />
+                    </div>
+                    <div class="rf-card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;background:var(--rf-bg)">
+                        <div>
+                            <div class="rf-label">المكسب للوحدة</div>
+                            <div class="num" style="font-size:18px;font-weight:700;color:@(ProfitVal < 0 ? "var(--rf-danger)" : "var(--rf-success)")">
+                                @ProfitVal.ToString("0.00") ج.م
+                            </div>
+                        </div>
+                        <div style="text-align:end">
+                            <div class="rf-label">الهامش (المكسب %)</div>
+                            <div class="num" style="font-size:18px;font-weight:700;color:@(ProfitVal < 0 ? "var(--rf-danger)" : MarginPct < 5 ? "var(--rf-warning)" : "var(--rf-success)")">
+                                @MarginPct.ToString("0.0")%
+                            </div>
+                        </div>
+                    </div>
+                    @if (fCostEgp > 0 && fRetailEgp < fCostEgp)
+                    {
+                        <div class="rf-badge danger" style="padding:8px 12px;border-radius:10px">تحذير: سعر البيع أقل من سعر الشراء!</div>
+                    }
+                    else if (fCostEgp > 0 && MarginPct < 5)
+                    {
+                        <div class="rf-badge warning" style="padding:8px 12px;border-radius:10px">تنبيه: الهامش ضعيف (أقل من 5%)</div>
+                    }
+                    <div class="rf-field">
+                        <label class="rf-label">سعر نص جملة (ج.م) — لو فاضي يُحسب تلقائيًا</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="fHalfEgp" />
+                        @if (!fHalfEgp.HasValue || fHalfEgp <= 0)
+                        {
+                            var calcHalf = MoneyHelper.ResolveHalfWholesale(
+                                MoneyHelper.ToPiasters(fRetailEgp), null, MoneyHelper.ToPiasters(fWholesaleEgp));
+                            <span class="rf-badge info">محسوب تلقائيًا: @MoneyHelper.FormatEgp(calcHalf.PricePiasters)</span>
+                        }
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">سعر جملة (ج.م)</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="fWholesaleEgp" />
+                    </div>
+                }
+                else if (activeTab == "stock")
+                {
+                    <div class="rf-grid-2">
+                        <div class="rf-field">
+                            <label class="rf-label">حد إعادة الطلب</label>
+                            <input class="rf-input num" style="text-align:right" type="number" inputmode="decimal" @bind="fReorder" />
+                        </div>
+                        @if (editingItem is null)
+                        {
+                            <div class="rf-field">
+                                <label class="rf-label">رصيد افتتاحي</label>
+                                <input class="rf-input num" style="text-align:right" type="number" inputmode="decimal" @bind="fOpeningStock" />
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="rf-field">
+                                <label class="rf-label">الرصيد الحالي (للقراءة فقط)</label>
+                                <input class="rf-input num" style="text-align:right" readonly value="@MoneyHelper.FormatQuantity(editingItem.StockQuantity, editingItem.IsWeighed)" />
+                            </div>
+                        }
+                    </div>
+                }
+                else if (activeTab == "barcodes")
+                {
+                    <div class="rf-field">
+                        <label class="rf-label">باركود أساسي أو PLU</label>
+                        <input class="rf-input num" style="text-align:right" @bind="fBarcode" placeholder="6221031000017" />
+                    </div>
+                    @if (editingItem is not null)
+                    {
+                        <div class="rf-list" style="border-radius:12px">
+                            @foreach (var b in editingItem.Barcodes)
+                            {
+                                <div class="rf-list-row" style="min-height:52px">
+                                    <bdi class="num" style="flex:1;font-weight:600">@b.Barcode</bdi>
+                                    <span class="rf-badge neutral">@b.Type (×@b.UnitFactor)</span>
+                                </div>
+                            }
+                        </div>
+                        <div class="rf-grid-2">
+                            <input class="rf-input num" style="text-align:right" @bind="fNewBarcode" placeholder="أضف باركود جديد..." />
+                            <button class="rf-btn-secondary tall" @onclick="AddExtraBarcode">إضافة باركود</button>
+                        </div>
+                    }
+                }
+
+                @if (!string.IsNullOrEmpty(formError))
+                {
+                    <div style="color:var(--rf-danger);font-size:13px;font-weight:600">@formError</div>
+                }
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full" @onclick="SaveItemAsync" disabled="@isSaving">
+                    @(isSaving ? "جاري الحفظ..." : "حفظ الصنف")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<ItemDto> items = new();
+    private List<CategoryDto> categories = new();
+    private int totalCount;
+    private string searchQuery = string.Empty;
+    private string activeFilter = "all";
+    private bool isLoading = true;
+    private string? errorMessage;
+
+    // Form state
+    private bool showItemForm;
+    private string activeTab = "basic";
+    private ItemDto? editingItem;
+    private bool isSaving;
+    private string? formError;
+
+    private string fNameAr = string.Empty;
+    private string? fNameEn;
+    private string fCategoryIdStr = string.Empty;
+    private string fBaseUnit = "قطعة";
+    private bool fIsWeighed;
+    private bool fIsFavorite;
+    private decimal fRetailEgp;
+    private decimal? fHalfEgp;
+    private decimal fWholesaleEgp;
+    private decimal fCostEgp;
+    private decimal ProfitVal => fRetailEgp - fCostEgp;
+    private decimal MarginPct => fCostEgp > 0 ? (ProfitVal / fCostEgp) * 100m : 0m;
+    private decimal fReorder = 5;
+    private decimal fOpeningStock = 10;
+    private string fBarcode = string.Empty;
+    private string fNewBarcode = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var cats = await Api.GetCategoriesAsync();
+        if (cats.Ok && cats.Data is not null) categories = cats.Data;
+        await LoadItemsAsync();
+    }
+
+    private async Task SetFilter(string filter)
+    {
+        activeFilter = filter;
+        await LoadItemsAsync();
+    }
+
+    private async Task LoadItemsAsync()
+    {
+        isLoading = true;
+        errorMessage = null;
+        var res = await Api.GetItemsAsync(
+            search: string.IsNullOrWhiteSpace(searchQuery) ? null : searchQuery,
+            filter: activeFilter == "all" ? null : activeFilter,
+            page: 1,
+            pageSize: 60);
+
+        isLoading = false;
+        if (res.Ok && res.Data is not null)
+        {
+            items = res.Data.Items;
+            totalCount = res.Data.Total;
+        }
+        else
+        {
+            errorMessage = res.Problem?.Title ?? "تعذر تحميل الأصناف";
+        }
+    }
+
+    private void OpenNewItem()
+    {
+        editingItem = null;
+        activeTab = "basic";
+        formError = null;
+        fNameAr = string.Empty;
+        fNameEn = null;
+        fCategoryIdStr = categories.FirstOrDefault()?.Id.ToString() ?? string.Empty;
+        fBaseUnit = "قطعة";
+        fIsWeighed = false;
+        fIsFavorite = false;
+        fRetailEgp = 0;
+        fHalfEgp = null;
+        fWholesaleEgp = 0;
+        fCostEgp = 0;
+        fReorder = 5;
+        fOpeningStock = 10;
+        fBarcode = string.Empty;
+        showItemForm = true;
+    }
+
+    private void OpenEditItem(ItemDto item)
+    {
+        editingItem = item;
+        activeTab = "basic";
+        formError = null;
+        fNameAr = item.NameAr;
+        fNameEn = item.NameEn;
+        fCategoryIdStr = item.CategoryId?.ToString() ?? string.Empty;
+        fBaseUnit = item.BaseUnit;
+        fIsWeighed = item.IsWeighed;
+        fIsFavorite = item.IsFavorite;
+        fRetailEgp = MoneyHelper.ToEgp(item.Prices.RetailPiasters);
+        fHalfEgp = item.Prices.HalfWholesaleIsAutoDerived ? null : MoneyHelper.ToEgp(item.Prices.HalfWholesalePiasters);
+        fWholesaleEgp = MoneyHelper.ToEgp(item.Prices.WholesalePiasters);
+        fCostEgp = MoneyHelper.ToEgp(item.LastCostPiasters);
+        fReorder = item.ReorderLevel;
+        fBarcode = item.Barcodes.FirstOrDefault()?.Barcode ?? item.PluCode ?? string.Empty;
+        fNewBarcode = string.Empty;
+        showItemForm = true;
+    }
+
+    private async Task SaveItemAsync()
+    {
+        if (string.IsNullOrWhiteSpace(fNameAr)) { formError = "الاسم العربي إجباري"; activeTab = "basic"; return; }
+        if (fRetailEgp <= 0) { formError = "سعر القطاعي لازم يكون أكبر من صفر"; activeTab = "prices"; return; }
+
+        isSaving = true;
+        formError = null;
+        Guid? catId = Guid.TryParse(fCategoryIdStr, out var cid) ? cid : null;
+
+        if (editingItem is null)
+        {
+            var req = new CreateItemRequest(
+                fNameAr, fNameEn, null, catId, fBaseUnit, fIsWeighed, false, null,
+                fReorder, MoneyHelper.ToPiasters(fCostEgp), 14m,
+                MoneyHelper.ToPiasters(fRetailEgp),
+                fHalfEgp.HasValue && fHalfEgp > 0 ? MoneyHelper.ToPiasters(fHalfEgp.Value) : null,
+                fWholesaleEgp > 0 ? MoneyHelper.ToPiasters(fWholesaleEgp) : null,
+                string.IsNullOrWhiteSpace(fBarcode) ? null : fBarcode,
+                "Factory", fIsWeighed ? fBarcode : null, fOpeningStock, fIsFavorite);
+
+            var res = await Api.CreateItemAsync(req);
+            isSaving = false;
+            if (!res.Ok) { formError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر الحفظ"; return; }
+            Pos.ShowToast("تم إنشاء الصنف بنجاح", "success");
+        }
+        else
+        {
+            var req = new UpdateItemRequest(
+                fNameAr, fNameEn, catId, fBaseUnit, fIsWeighed, editingItem.RequiresBatch,
+                editingItem.ShelfLifeDays, fReorder, MoneyHelper.ToPiasters(fCostEgp), 14m,
+                MoneyHelper.ToPiasters(fRetailEgp),
+                fHalfEgp.HasValue && fHalfEgp > 0 ? MoneyHelper.ToPiasters(fHalfEgp.Value) : null,
+                fWholesaleEgp > 0 ? MoneyHelper.ToPiasters(fWholesaleEgp) : null,
+                editingItem.IsActive, fIsFavorite);
+
+            var res = await Api.UpdateItemAsync(editingItem.Id, req);
+            isSaving = false;
+            if (!res.Ok) { formError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر التحديث"; return; }
+            Pos.ShowToast("تم تحديث الصنف", "success");
+        }
+
+        showItemForm = false;
+        await Pos.InitializeAsync();
+        await LoadItemsAsync();
+    }
+
+    private async Task AddExtraBarcode()
+    {
+        if (editingItem is null || string.IsNullOrWhiteSpace(fNewBarcode)) return;
+        var res = await Api.AddBarcodeAsync(editingItem.Id, new AddBarcodeRequest(fNewBarcode, "Additional", 1m, editingItem.BaseUnit));
+        if (!res.Ok)
+        {
+            formError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر إضافة الباركود";
+            return;
+        }
+        editingItem = res.Data;
+        fNewBarcode = string.Empty;
+        formError = null;
+        Pos.ShowToast("تمت إضافة الباركود", "success");
+    }
+}

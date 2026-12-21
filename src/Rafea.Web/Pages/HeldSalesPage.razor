@@ -1,0 +1,102 @@
+@page "/held"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+@inject NavigationManager Nav
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <h1 class="rf-topbar-title">الفواتير المعلّقة</h1>
+        <span class="rf-badge neutral">@heldSales.Count / 10</span>
+    </div>
+</header>
+
+@if (isLoading)
+{
+    <div class="rf-page-pad">
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    </div>
+}
+else if (heldSales.Count == 0)
+{
+    <div class="rf-empty">
+        <svg class="rf-icon rf-icon-lg" style="color:var(--rf-ink-3)" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <h2 class="rf-empty-title">مفيش فواتير معلّقة</h2>
+        <p class="rf-empty-desc">تقدر تعلّق لحد 10 فواتير وترجع تكملها في أي وقت.</p>
+        <a href="/" class="rf-btn-primary">ارجع للكاشير</a>
+    </div>
+}
+else
+{
+    <div class="rf-list">
+        @foreach (var h in heldSales)
+        {
+            <div class="rf-list-row">
+                <div style="flex:1;min-width:0">
+                    <div class="rf-cart-name">@h.TempNumber</div>
+                    <div class="rf-cart-meta">
+                        <span>@h.ItemCount صنف</span>
+                        <span>· @h.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                    </div>
+                </div>
+                <div class="num" style="font-weight:700;font-size:17px">@MoneyHelper.FormatEgp(h.TotalPiasters)</div>
+                <button class="rf-icon-btn" @onclick="() => Restore(h)" aria-label="استرجاع" title="استرجاع">
+                    <RafeaIcon Name="check" />
+                </button>
+                <button class="rf-icon-btn" @onclick="() => Delete(h.Id)" aria-label="حذف الفاتورة المعلّقة" style="color:var(--rf-danger)">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
+                </button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<HeldSaleDto> heldSales = new();
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        var res = await Api.GetHeldSalesAsync();
+        isLoading = false;
+        if (res.Ok && res.Data is not null) heldSales = res.Data;
+    }
+
+    private async Task Restore(HeldSaleDto h)
+    {
+        try
+        {
+            var payload = System.Text.Json.JsonSerializer.Deserialize<HeldCartPayload>(h.PayloadJson, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            if (payload?.Lines is not null)
+            {
+                Pos.ClearCart();
+                foreach (var l in payload.Lines)
+                {
+                    var item = Pos.CachedCatalog.FirstOrDefault(i => i.Id == l.ItemId);
+                    if (item is not null)
+                        Pos.AddItem(item, qty: l.Quantity, unitFactor: l.UnitFactor, unitName: l.UnitName, barcode: l.Barcode, overrideUnitPrice: l.UnitPricePiasters);
+                }
+            }
+        }
+        catch { }
+
+        await Api.DeleteHeldSaleAsync(h.Id);
+        await Pos.RefreshHeldCountAsync();
+        Pos.ShowToast("تم استرجاع الفاتورة", "success");
+        Nav.NavigateTo("/");
+    }
+
+    private async Task Delete(Guid id)
+    {
+        await Api.DeleteHeldSaleAsync(id);
+        await LoadAsync();
+        await Pos.RefreshHeldCountAsync();
+        Pos.ShowToast("تم حذف الفاتورة المعلّقة", "warning");
+    }
+
+    private sealed class HeldCartPayload { public List<HeldLine> Lines { get; set; } = new(); }
+    private sealed class HeldLine { public Guid ItemId { get; set; } public decimal Quantity { get; set; } public decimal UnitFactor { get; set; } public string? UnitName { get; set; } public string? Barcode { get; set; } public long UnitPricePiasters { get; set; } }
+}

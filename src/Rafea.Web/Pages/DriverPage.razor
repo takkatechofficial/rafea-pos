@@ -1,0 +1,258 @@
+@page "/driver"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <div style="min-width:0">
+            <h1 class="rf-topbar-title" style="font-size:17px">صفحة الطيار (التوصيل)</h1>
+            <div class="rf-topbar-sub">@ActiveCount طلب قيد التوصيل · @ReadyCount جاهز للاستلام</div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="LoadOrdersAsync" aria-label="تحديث الطلبات" title="تحديث">
+            <RafeaIcon Name="refresh" />
+        </button>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    <!-- Summary KPI strip -->
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+        <div class="rf-card" style="padding:10px;text-align:center">
+            <div class="rf-label" style="font-size:11px">جاهز</div>
+            <div class="num" style="font-size:22px;font-weight:700;color:var(--rf-warning)">@ReadyCount</div>
+        </div>
+        <div class="rf-card" style="padding:10px;text-align:center">
+            <div class="rf-label" style="font-size:11px">في الطريق</div>
+            <div class="num" style="font-size:22px;font-weight:700;color:var(--rf-info)">@ActiveCount</div>
+        </div>
+        <div class="rf-card" style="padding:10px;text-align:center">
+            <div class="rf-label" style="font-size:11px">تم التسليم</div>
+            <div class="num" style="font-size:22px;font-weight:700;color:var(--rf-success)">@DeliveredCount</div>
+        </div>
+    </div>
+
+    <!-- Filter Chips -->
+    <div class="rf-chips-row" style="padding:0">
+        <button class="rf-chip @(activeTab == "active" ? "active" : "")" @onclick='() => activeTab = "active"'>
+            نشط (@(ReadyCount + ActiveCount))
+        </button>
+        <button class="rf-chip @(activeTab == "Ready" ? "active" : "")" @onclick='() => activeTab = "Ready"'>
+            جاهز (@ReadyCount)
+        </button>
+        <button class="rf-chip @(activeTab == "OutForDelivery" ? "active" : "")" @onclick='() => activeTab = "OutForDelivery"'>
+            في الطريق (@ActiveCount)
+        </button>
+        <button class="rf-chip @(activeTab == "Delivered" ? "active" : "")" @onclick='() => activeTab = "Delivered"'>
+            تم التسليم (@DeliveredCount)
+        </button>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    }
+    else if (!string.IsNullOrEmpty(loadError))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="alert" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">@loadError</h2>
+            <p class="rf-empty-desc">تأكد من تسجيل الدخول بحساب له صلاحية متابعة الطلبات أو التوصيل.</p>
+            <button class="rf-btn-primary" @onclick="LoadOrdersAsync">جرّب تاني</button>
+        </div>
+    }
+    else if (FilteredOrders.Count == 0)
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="truck" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">مفيش طلبات توصيل في القسم ده</h2>
+            <p class="rf-empty-desc">أي طلب جاهز أو في الطريق للتوصيل هيظهر هنا تلقائيًا.</p>
+            <button class="rf-btn-secondary" @onclick="LoadOrdersAsync">تحديث القائمة</button>
+        </div>
+    }
+    else
+    {
+        @foreach (var o in FilteredOrders)
+        {
+            var isPaid = o.PaymentStatus == "Paid";
+            var mapsUrl = string.IsNullOrWhiteSpace(o.Address)
+                ? null
+                : $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString(o.Address)}";
+            var waPhone = FormatEgyptWhatsAppPhone(o.Phone);
+
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+                <!-- Header row -->
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                    <div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                            <span style="font-size:18px;font-weight:700">طلب <bdi dir="ltr" class="num">@o.Code</bdi></span>
+                            <span class="rf-badge @(o.Status == "Delivered" ? "success" : o.Status == "OutForDelivery" ? "info" : "warning")">
+                                @StatusAr(o.Status)
+                            </span>
+                        </div>
+                        <div style="font-size:14px;font-weight:600;margin-top:2px">@o.CustomerName</div>
+                    </div>
+                    <span class="rf-badge @(isPaid ? "success" : "warning")">
+                        @(isPaid ? "مدفوع" : "تحصيل عند التسليم")
+                    </span>
+                </div>
+
+                <!-- Address & Notes -->
+                <div style="background:var(--rf-bg);padding:10px 12px;border-radius:12px;display:flex;flex-direction:column;gap:4px;font-size:13px">
+                    <div style="display:flex;align-items:flex-start;gap:6px">
+                        <RafeaIcon Name="truck" CssClass="rf-icon-sm" />
+                        <span style="flex:1;line-height:1.45">
+                            @(string.IsNullOrWhiteSpace(o.Address) ? (o.Fulfilment == "Pickup" ? "استلام من الفرع" : "بدون عنوان مسجّل") : o.Address)
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(o.Notes))
+                    {
+                        <div style="color:var(--rf-warning);font-weight:600;margin-top:2px">
+                            ملاحظة: @o.Notes
+                        </div>
+                    }
+                </div>
+
+                <!-- Order Lines Preview -->
+                <div style="display:flex;flex-direction:column;gap:4px;font-size:13px;border-bottom:1px solid var(--rf-line);padding-bottom:8px">
+                    @foreach (var line in o.Lines.Take(4))
+                    {
+                        <div style="display:flex;justify-content:space-between;gap:8px">
+                            <span>@line.ItemNameAr × <bdi class="num">@line.Quantity</bdi></span>
+                            <span class="num" style="color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(line.LineTotalPiasters)</span>
+                        </div>
+                    }
+                    @if (o.Lines.Count > 4)
+                    {
+                        <div style="font-size:12px;color:var(--rf-ink-2)">+ @(o.Lines.Count - 4) أصناف أخرى</div>
+                    }
+                </div>
+
+                <!-- Total Breakdown -->
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:14px">
+                    <span style="color:var(--rf-ink-2)">
+                        أصناف: <bdi class="num">@MoneyHelper.FormatEgp(o.SubTotalPiasters)</bdi>
+                        · توصيل: <bdi class="num">@MoneyHelper.FormatEgp(o.DeliveryFeePiasters)</bdi>
+                    </span>
+                    <strong class="num" style="font-size:18px">@MoneyHelper.FormatEgp(o.TotalPiasters)</strong>
+                </div>
+
+                <!-- Quick Contact Buttons -->
+                <div style="display:grid;grid-template-columns:@(mapsUrl is not null ? "1fr 1fr 1fr" : "1fr 1fr");gap:8px">
+                    <a class="rf-btn-secondary" style="height:44px;text-decoration:none;justify-content:center;gap:6px;font-size:13px" href="tel:@o.Phone">
+                        <RafeaIcon Name="phone" CssClass="rf-icon-sm" />
+                        <span>اتصال</span>
+                    </a>
+                    @if (!string.IsNullOrWhiteSpace(waPhone))
+                    {
+                        <a class="rf-btn-secondary" style="height:44px;text-decoration:none;justify-content:center;gap:6px;font-size:13px" target="_blank" rel="noopener"
+                           href="https://wa.me/@waPhone?text=@Uri.EscapeDataString($"أهلًا بحضرتك، أنا طيار سوبر ماركت الرافع بخصوص طلب {o.Code}.")">
+                            <RafeaIcon Name="whatsapp" CssClass="rf-icon-sm" />
+                            <span>واتساب</span>
+                        </a>
+                    }
+                    @if (mapsUrl is not null)
+                    {
+                        <a class="rf-btn-secondary" style="height:44px;text-decoration:none;justify-content:center;gap:6px;font-size:13px" target="_blank" rel="noopener" href="@mapsUrl">
+                            <RafeaIcon Name="search" CssClass="rf-icon-sm" />
+                            <span>الخريطة</span>
+                        </a>
+                    }
+                </div>
+
+                <!-- Primary Status Action -->
+                @if (o.Status == "Ready")
+                {
+                    <button class="rf-btn-primary rf-btn-full" disabled="@(busyOrderId == o.Id)" @onclick='() => UpdateStatusAsync(o.Id, "OutForDelivery")'>
+                        <RafeaIcon Name="truck" CssClass="rf-icon-sm" />
+                        <span>@(busyOrderId == o.Id ? "جاري التحديث..." : "استلمت الطلب — في الطريق")</span>
+                    </button>
+                }
+                else if (o.Status == "OutForDelivery")
+                {
+                    <button class="rf-btn-primary rf-btn-full" disabled="@(busyOrderId == o.Id)" @onclick='() => UpdateStatusAsync(o.Id, "Delivered")'>
+                        <RafeaIcon Name="check" CssClass="rf-icon-sm" />
+                        <span>@(busyOrderId == o.Id ? "جاري التحديث..." : (isPaid ? "تأكيد التسليم" : $"تم التسليم وتحصيل {MoneyHelper.FormatEgp(o.TotalPiasters)}"))</span>
+                    </button>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<OnlineOrderDto> allOrders = new();
+    private string activeTab = "active";
+    private bool isLoading = true;
+    private string? loadError;
+    private Guid? busyOrderId;
+
+    private List<OnlineOrderDto> DeliveryOrders => allOrders
+        .Where(o => o.Status is "Ready" or "OutForDelivery" or "Delivered")
+        .ToList();
+
+    private int ReadyCount => DeliveryOrders.Count(o => o.Status == "Ready");
+    private int ActiveCount => DeliveryOrders.Count(o => o.Status == "OutForDelivery");
+    private int DeliveredCount => DeliveryOrders.Count(o => o.Status == "Delivered");
+
+    private List<OnlineOrderDto> FilteredOrders => activeTab switch
+    {
+        "Ready" => DeliveryOrders.Where(o => o.Status == "Ready").ToList(),
+        "OutForDelivery" => DeliveryOrders.Where(o => o.Status == "OutForDelivery").ToList(),
+        "Delivered" => DeliveryOrders.Where(o => o.Status == "Delivered").ToList(),
+        _ => DeliveryOrders.Where(o => o.Status is "Ready" or "OutForDelivery").ToList()
+    };
+
+    protected override async Task OnInitializedAsync() => await LoadOrdersAsync();
+
+    private async Task LoadOrdersAsync()
+    {
+        isLoading = true;
+        loadError = null;
+        var res = await Api.GetOrdersAsync();
+        isLoading = false;
+        if (res.Ok && res.Data is not null)
+            allOrders = res.Data;
+        else
+            loadError = res.Problem?.Title ?? "تعذر تحميل طلبات التوصيل";
+    }
+
+    private async Task UpdateStatusAsync(Guid id, string nextStatus)
+    {
+        busyOrderId = id;
+        var res = await Api.UpdateOrderStatusAsync(id, nextStatus);
+        busyOrderId = null;
+        if (res.Ok)
+        {
+            await LoadOrdersAsync();
+            Pos.ShowToast(nextStatus == "Delivered" ? "تم تسجيل التسليم بنجاح" : "الطلب الآن في الطريق للعميل", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر تحديث حالة الطلب", "danger");
+        }
+    }
+
+    private static string StatusAr(string st) => st switch
+    {
+        "Ready" => "جاهز للاستلام",
+        "OutForDelivery" => "في الطريق",
+        "Delivered" => "تم التسليم",
+        _ => st
+    };
+
+    private static string? FormatEgyptWhatsAppPhone(string? phone)
+    {
+        var digits = new string((phone ?? "").Where(char.IsAsciiDigit).ToArray());
+        if (digits.Length == 11 && digits.StartsWith("01"))
+            return "2" + digits;
+        if (digits.Length == 12 && digits.StartsWith("201"))
+            return digits;
+        return null;
+    }
+}

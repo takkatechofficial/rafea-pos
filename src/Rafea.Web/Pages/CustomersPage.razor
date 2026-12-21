@@ -1,0 +1,65 @@
+@page "/customers"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">←</a>
+        <h1 class="rf-topbar-title">العملاء والموردين</h1>
+    </div>
+</header>
+
+<div class="rf-chips-row">
+    <button class="rf-chip @(tab == "customers" ? "active" : "")" @onclick='() => tab = "customers"'>العملاء (@customers.Count)</button>
+    <button class="rf-chip @(tab == "suppliers" ? "active" : "")" @onclick='() => tab = "suppliers"'>الموردين (@suppliers.Count)</button>
+</div>
+
+<div class="rf-page-pad">
+    @if (tab == "customers")
+    {
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var c in customers)
+            {
+                <div class="rf-list-row">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@c.Name</div>
+                        <div class="rf-cart-meta"><bdi class="num">@c.Phone</bdi> · نقاط: <bdi class="num">@c.Points</bdi></div>
+                    </div>
+                    <div style="text-align:end">
+                        <div class="num" style="font-weight:700">@MoneyHelper.FormatEgp(c.BalancePiasters)</div>
+                        <div style="font-size:11px;color:var(--rf-ink-2)">حد: <bdi class="num">@MoneyHelper.FormatNumber(c.CreditLimitPiasters)</bdi></div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var s in suppliers)
+            {
+                <div class="rf-list-row">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@s.Name</div>
+                        <div class="rf-cart-meta"><bdi class="num">@s.Phone</bdi> · سداد: @s.PaymentTermsDays يوم</div>
+                    </div>
+                    <div class="num" style="font-weight:700">@MoneyHelper.FormatEgp(s.BalancePiasters)</div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private string tab = "customers";
+    private List<CustomerDto> customers = new();
+    private List<SupplierDto> suppliers = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var c = await Api.GetCustomersAsync();
+        if (c.Ok && c.Data is not null) customers = c.Data;
+        var s = await Api.GetSuppliersAsync();
+        if (s.Ok && s.Data is not null) suppliers = s.Data;
+    }
+}

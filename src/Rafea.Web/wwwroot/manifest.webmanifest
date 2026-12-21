@@ -1,0 +1,19 @@
+{
+  "name": "سوبر ماركت الرافع",
+  "short_name": "الرافع",
+  "description": "نظام نقاط بيع وإدارة سوبر ماركت — عربي بالكامل، موبايل أولًا، بالكاميرا وبدون إنترنت",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F7F7FB",
+  "theme_color": "#5B6BF5",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

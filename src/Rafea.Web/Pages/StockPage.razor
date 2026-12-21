@@ -1,0 +1,144 @@
+@page "/stock"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">←</a>
+        <h1 class="rf-topbar-title">المخزون والصلاحية</h1>
+    </div>
+</header>
+
+<div class="rf-chips-row">
+    <button class="rf-chip @(tab == "levels" ? "active" : "")" @onclick='() => LoadTab("levels")'>الأرصدة</button>
+    <button class="rf-chip @(tab == "low" ? "active" : "")" @onclick='() => LoadTab("low")'>تحت الحد</button>
+    <button class="rf-chip @(tab == "batches" ? "active" : "")" @onclick='() => LoadTab("batches")'>الصلاحية (FEFO)</button>
+    <button class="rf-chip @(tab == "movements" ? "active" : "")" @onclick='() => LoadTab("movements")'>حركة المخزن</button>
+    <button class="rf-chip @(tab == "counts" ? "active" : "")" @onclick='() => LoadTab("counts")'>الجرد</button>
+</div>
+
+<div class="rf-page-pad">
+    @if (tab is "levels" or "low")
+    {
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var s in levels)
+            {
+                <div class="rf-list-row">
+                    <div style="flex:1;min-width:0">
+                        <div class="rf-cart-name">@s.ItemNameAr</div>
+                        <div class="rf-cart-meta">حد الطلب: <bdi class="num">@s.ReorderLevel</bdi> · محجوز: <bdi class="num">@s.ReservedQuantity</bdi></div>
+                    </div>
+                    <div style="text-align:end">
+                        <div class="num" style="font-weight:700;color:@(s.IsLowStock ? "var(--rf-danger)" : "var(--rf-success)")">@s.Quantity @s.BaseUnit</div>
+                        <div style="font-size:11px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(s.CostValuePiasters)</div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (tab == "batches")
+    {
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var b in batches)
+            {
+                var urgent = b.DaysToExpiry is <= 7;
+                <div class="rf-list-row">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@b.ItemNameAr</div>
+                        <div class="rf-cart-meta">دفعة <bdi class="num">@b.BatchNumber</bdi> · صلاحية: <bdi class="num">@(b.ExpiryDate?.ToString("dd/MM/yyyy") ?? "—")</bdi></div>
+                    </div>
+                    <span class="rf-badge @(urgent ? "danger" : "warning")">
+                        @(b.DaysToExpiry.HasValue ? $"{b.DaysToExpiry} يوم" : "بدون تاريخ")
+                    </span>
+                </div>
+            }
+        </div>
+    }
+    else if (tab == "movements")
+    {
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var m in movements)
+            {
+                <div class="rf-list-row">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@m.ItemNameAr</div>
+                        <div class="rf-cart-meta">@m.Type · @m.Note</div>
+                    </div>
+                    <div class="num" style="font-weight:700;color:@(m.QuantityDelta >= 0 ? "var(--rf-success)" : "var(--rf-danger)")">
+                        @(m.QuantityDelta >= 0 ? $"+{m.QuantityDelta}" : m.QuantityDelta.ToString())
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (tab == "counts")
+    {
+        <button class="rf-btn-primary rf-btn-full" @onclick="CreateNewCountAsync">بدء جلسة جرد جديدة</button>
+        <div class="rf-list" style="border-radius:16px;overflow:hidden">
+            @foreach (var c in counts)
+            {
+                <div class="rf-list-row">
+                    <div style="flex:1">
+                        <div class="rf-cart-name">@c.Name</div>
+                        <div class="rf-cart-meta">@c.Status · @c.Lines.Count أصناف</div>
+                    </div>
+                    @if (c.Status != "Approved")
+                    {
+                        <button class="rf-btn-secondary" style="height:38px" @onclick="() => ApproveCountAsync(c.Id)">اعتماد</button>
+                    }
+                    else
+                    {
+                        <span class="rf-badge success">معتمد</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private string tab = "levels";
+    private List<StockLevelDto> levels = new();
+    private List<ItemBatchDto> batches = new();
+    private List<StockMovementDto> movements = new();
+    private List<StockCountDto> counts = new();
+
+    protected override async Task OnInitializedAsync() => await LoadTab("levels");
+
+    private async Task LoadTab(string t)
+    {
+        tab = t;
+        if (t is "levels" or "low")
+        {
+            var r = await Api.GetStockLevelsAsync(t == "low" ? "low" : null);
+            if (r.Ok && r.Data is not null) levels = r.Data;
+        }
+        else if (t == "batches")
+        {
+            var r = await Api.GetBatchesAsync();
+            if (r.Ok && r.Data is not null) batches = r.Data;
+        }
+        else if (t == "movements")
+        {
+            var r = await Api.GetStockMovementsAsync();
+            if (r.Ok && r.Data is not null) movements = r.Data;
+        }
+        else if (t == "counts")
+        {
+            var r = await Api.GetStockCountsAsync();
+            if (r.Ok && r.Data is not null) counts = r.Data;
+        }
+    }
+
+    private async Task CreateNewCountAsync()
+    {
+        var r = await Api.CreateStockCountAsync(new CreateStockCountRequest($"جرد {DateTime.Now:dd/MM HH:mm}", false));
+        if (r.Ok) { await LoadTab("counts"); Pos.ShowToast("تم إنشاء جلسة الجرد", "success"); }
+    }
+
+    private async Task ApproveCountAsync(Guid id)
+    {
+        var r = await Api.ApproveStockCountAsync(id);
+        if (r.Ok) { await LoadTab("counts"); Pos.ShowToast("تم اعتماد الجرد وتسوية المخزون", "success"); }
+    }
+}

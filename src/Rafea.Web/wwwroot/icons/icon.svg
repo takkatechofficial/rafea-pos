@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0E101A"/>
+  <circle cx="256" cy="256" r="184" fill="#9096F8" opacity="0.16"/>
+  <text x="256" y="328" text-anchor="middle" font-family="system-ui, sans-serif" font-size="250" font-weight="700" fill="#9096F8">ر</text>
+</svg>
