@@ -293,7 +293,7 @@ public static class SeedDataLoader
                 Name = "كريم (مدير فرع)",
                 Phone = "01000000002",
                 PasswordHash = mgrHash,
-                cashierHash = mgrHash,
+                PinHash = mgrHash,
                 IsActive = true
             };
             db.Users.Add(mgrUser);
@@ -310,7 +310,7 @@ public static class SeedDataLoader
                 Name = "محمد (طيار)",
                 Phone = "01000000003",
                 PasswordHash = drvHash,
-                cashierHash = drvHash,
+                PinHash = drvHash,
                 IsActive = true
             };
             db.Users.Add(drvUser);
@@ -403,7 +403,7 @@ public static class SeedDataLoader
         // 3. Demo Users (Owner/Manager with PIN 1234, Cashier with pass 1234)
         var ownerHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
         var managerHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
-        var cashierHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
+        var PinHash = Rafea.Infrastructure.Services.PasswordSecurity.HashSecret("1234");
 
         var ownerUser = new User
         {
@@ -411,7 +411,7 @@ public static class SeedDataLoader
             Name = "الحاج محمد (المالك)",
             Phone = "01000000001",
             PasswordHash = ownerHash,
-            cashierHash = ownerHash,
+            PinHash = ownerHash,
             IsActive = true
         };
         var managerUser = new User
@@ -420,7 +420,7 @@ public static class SeedDataLoader
             Name = "كريم (مدير فرع)",
             Phone = "01000000002",
             PasswordHash = managerHash,
-            cashierHash = managerHash,
+            PinHash = managerHash,
             IsActive = true
         };
         var cashierUser = new User
@@ -440,7 +440,7 @@ public static class SeedDataLoader
             Name = "محمد (طيار)",
             Phone = "01000000003",
             PasswordHash = cashierHash,
-            cashierHash = cashierHash,
+            PinHash = cashierHash,
             IsActive = true
         };
         db.Users.Add(driverUser);
