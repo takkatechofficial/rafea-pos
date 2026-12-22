@@ -31,6 +31,9 @@
                 @(Pos.ActivePriceList?.Name ?? "قطاعي")
             </button>
         }
+        <button class="rf-icon-btn" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تغيير مظهري الشخصي" title="تغيير المظهر">
+            <RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" />
+        </button>
         <button class="rf-icon-btn" @onclick="HoldCurrentSale" disabled="@(Pos.Cart.Count == 0)" aria-label="تعليق الفاتورة" title="تعليق الفاتورة">
             <RafeaIcon Name="clock" />
         </button>
@@ -341,6 +344,18 @@
                     <div class="rf-field">
                         <label class="rf-label">الكمية (@editingLine.UnitName)</label>
                         <input class="rf-input num" style="text-align:right" type="number" step="@(editingLine.IsWeighed ? "0.001" : "1")" inputmode="decimal" @bind="editQty" />
+                        @if (editingLine.IsWeighed)
+                        {
+                            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 0.125m">ثمن كيلو</button>
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 0.25m">ربع كيلو</button>
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 0.333m">ثلث كيلو</button>
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 0.5m">نصف كيلو</button>
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 0.75m">ثلاثة أرباع</button>
+                                <button type="button" class="rf-chip" @onclick="() => editQty = 1m">كيلو</button>
+                            </div>
+                            <div class="rf-label" style="margin-top:6px">إجمالي الكمية: <bdi class="num">@MoneyHelper.FormatEgp((long)Math.Round(editQty * MoneyHelper.ToPiasters(editPriceEgp), MidpointRounding.AwayFromZero))</bdi></div>
+                        }
                     </div>
                     <div class="rf-field">
                         <label class="rf-label">السعر (ج.م)</label>
@@ -505,7 +520,7 @@
                 {
                     <div class="rf-field">
                         <label class="rf-label">المبلغ المستلم (ج.م)</label>
-                        <input class="rf-input num" style="font-size:22px;font-weight:700;text-align:center" inputmode="decimal" placeholder="0.00" data-allow-empty="true" @bind="receivedText" @bind:event="oninput" />
+                        <input class="rf-input num" style="font-size:22px;font-weight:700;text-align:center" inputmode="decimal" aria-label="المبلغ المستلم بالجنيه" data-allow-empty="true" @bind="receivedText" @bind:event="oninput" />
                     </div>
 
                     <div class="rf-quick-amounts">
@@ -629,13 +644,21 @@
         <div class="rf-sheet" @onclick:stopPropagation="true">
             <div class="rf-sheet-handle"></div>
             <div class="rf-sheet-header">
-                <h2 class="rf-sheet-title">تمت الفاتورة بنجاح</h2>
+                <h2 class="rf-sheet-title">@(completedSale.Status == "OfflineQueued" ? "تم حفظ الفاتورة على الجهاز" : "تمت الفاتورة بنجاح")</h2>
                 <button class="rf-icon-btn" @onclick="CloseCompletedAndReset" aria-label="إغلاق">
                     <RafeaIcon Name="x" />
                 </button>
             </div>
             <div class="rf-sheet-body" style="text-align:center;gap:12px">
-                <div style="font-size:13px;color:var(--rf-ink-2)">رقم الفاتورة</div>
+                @if (completedSale.Status == "OfflineQueued")
+                {
+                    <div class="rf-badge warning" style="justify-content:center;line-height:1.5">الفاتورة محفوظة محليًا بأمان، وهتترفع للسيرفر تلقائيًا عند رجوع الإنترنت. ما تعيدش البيع مرة تانية.</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">معرّف الفاتورة المحلي</div>
+                }
+                else
+                {
+                    <div style="font-size:13px;color:var(--rf-ink-2)">رقم الفاتورة</div>
+                }
                 <div class="rf-total-big num">@completedSale.InvoiceNumber</div>
                 <div style="display:flex;justify-content:space-around;padding:12px;border-radius:12px;background:var(--rf-bg)">
                     <div>
@@ -652,7 +675,7 @@
                 </div>
                 <div style="display:flex;gap:8px">
                     <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="CopyCompletedSaleText">نسخ نص الفاتورة</button>
-                    @if (completedSale.InvoiceNumber != "OFFLINE")
+                    @if (completedSale.Status != "OfflineQueued")
                     {
                         <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="OpenPrintReceipt">طباعة</button>
                     }
@@ -1035,13 +1058,24 @@
 
     private async Task ProcessBarcodeAsync(string raw)
     {
+        if (Pos.IsOffline)
+        {
+            if (AddFromOfflineCatalog(raw.Trim())) return;
+            scanFeedback = "الباركود غير موجود في الكتالوج المحفوظ على الجهاز — اتصل بالإنترنت لتحديث الأصناف";
+            Pos.ShowToast(scanFeedback, "danger");
+            StateHasChanged();
+            return;
+        }
+
         var res = await Api.LookupBarcodeAsync(raw, Pos.ActivePriceList?.Id, scaleMode: "weight", prefixLength: 1);
-        if (!res.Ok && AddFromLocalCatalog(raw.Trim()))
+        if (!res.Ok && res.IsNetworkError && AddFromOfflineCatalog(raw.Trim()))
             return;
 
         if (!res.Ok || res.Data is null)
         {
-            scanFeedback = res.Problem?.Title ?? "تعذر فحص الباركود";
+            scanFeedback = res.IsNetworkError
+                ? "الباركود غير موجود في الكتالوج المحفوظ على الجهاز — اتصل بالإنترنت لتحديث الأصناف"
+                : res.Problem?.Title ?? "تعذر فحص الباركود";
             Pos.ShowToast(scanFeedback, "danger");
             StateHasChanged();
             return;
@@ -1101,19 +1135,25 @@
     }
 
     // Offline fallback: exact barcode match in the cached catalog
-    private bool AddFromLocalCatalog(string code)
+    private bool AddFromOfflineCatalog(string rawBarcode)
     {
-        foreach (var item in Pos.CachedCatalog.Where(x => x.IsActive))
-        {
-            var b = item.Barcodes.FirstOrDefault(x => x.Barcode == code);
-            if (b is null) continue;
-            lastScannedLine = Pos.AddItem(item, unitFactor: b.UnitFactor, unitName: b.UnitName, barcode: code);
-            scanFeedback = null;
-            Pos.ShowToast($"تمت إضافة: {item.NameAr} (من البيانات المحفوظة)", "success");
-            StateHasChanged();
-            return true;
-        }
-        return false;
+        // Same settings as the online lookup endpoint: one-digit prefix, five-digit PLU/value, weight mode.
+        var local = Pos.LookupBarcodeOffline(rawBarcode, new Rafea.Shared.Barcode.ScaleBarcodeSettings(
+            PrefixLength: 1, PluLength: 5, ValueLength: 5, Mode: Rafea.Shared.Barcode.ScaleMode.Weight));
+        if (!local.Found || local.Item is null) return false;
+
+        lastScannedLine = Pos.AddItem(
+            local.Item,
+            qty: local.SuggestedQuantity > 0 ? local.SuggestedQuantity : 1m,
+            unitFactor: local.UnitFactor,
+            unitName: local.UnitName,
+            barcode: local.CleanBarcode,
+            overrideUnitPrice: local.UnitPricePiasters > 0 ? local.UnitPricePiasters : null,
+            warningAr: local.WarningAr);
+        scanFeedback = null;
+        Pos.ShowToast($"تمت إضافة: {local.Item.NameAr} (من الكتالوج المحفوظ دون اتصال)", "success");
+        StateHasChanged();
+        return true;
     }
 
     private void UndoLastScan()
@@ -1260,14 +1300,27 @@
         }
         else if (res.IsNetworkError)
         {
-            await Pos.EnqueueOfflineSaleAsync(req);
+            try
+            {
+                // The cart is not cleared until IndexedDB confirms a durable write.
+                await Pos.EnqueueOfflineSaleAsync(req);
+            }
+            catch (Exception ex)
+            {
+                Pos.ShowToast("لم تُحفظ الفاتورة محليًا. لا تغلق الشاشة أو تمسح السلة، وحاول مرة أخرى. " + ex.Message, "danger");
+                return;
+            }
             completedSale = new SaleResponseDto(
-                idempKey, "OFFLINE", Pos.ActivePriceList?.Id ?? Guid.Empty,
+                idempKey, $"OFFLINE-{idempKey.ToString("N")[..8].ToUpperInvariant()}", Pos.ActivePriceList?.Id ?? Guid.Empty,
                 Pos.ActivePriceList?.Name ?? "قطاعي", null, Pos.SubTotalPiasters,
                 Pos.TotalDiscountPiasters, Pos.TaxTotalPiasters, Pos.TotalPiasters,
                 EffectivePaidPiasters, Math.Max(0, ChangeDuePiasters),
                 "OfflineQueued", false, false, "none", DateTimeOffset.UtcNow,
-                new(), new());
+                Pos.Cart.Select(c => new SaleLineResponseDto(
+                    c.LineKey, c.ItemId, c.ItemNameAr, c.UnitName, c.UnitFactor, c.Barcode,
+                    c.Quantity, c.UnitPricePiasters, c.DiscountPiasters, c.LineTotalPiasters,
+                    c.TaxPiasters, c.TaxRatePercent, c.IsWeighed)).ToList(),
+                new List<SalePaymentResponseDto> { new(payMethod, EffectivePaidPiasters, null) });
             showPaymentSheet = false;
             showCompletedSheet = true;
         }
@@ -1343,7 +1396,7 @@
 
     private void OpenPrintReceipt()
     {
-        if (completedSale is null || completedSale.InvoiceNumber == "OFFLINE") return;
+        if (completedSale is null || completedSale.Status == "OfflineQueued") return;
         var id = completedSale.Id;
         showCompletedSheet = false;
         completedSale = null;
@@ -1357,6 +1410,8 @@
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("سوبر ماركت الرافع");
         sb.AppendLine($"فاتورة: {completedSale.InvoiceNumber}");
+        if (completedSale.Status == "OfflineQueued")
+            sb.AppendLine("محفوظة على الجهاز وبانتظار المزامنة مع السيرفر عند عودة الإنترنت.");
         foreach (var l in completedSale.Lines)
             sb.AppendLine($"{l.ItemNameAr} × {MoneyHelper.FormatQuantity(l.Quantity, l.IsWeighed)} = {MoneyHelper.FormatNumber(l.LineTotalPiasters)}");
         sb.AppendLine($"الإجمالي: {MoneyHelper.FormatEgp(completedSale.TotalPiasters)}");

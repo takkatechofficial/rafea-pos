@@ -1,6 +1,7 @@
 @page "/returns"
 @inject RafeaApiClient Api
 @inject PosStateService Pos
+@inject IJSRuntime JS
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -70,7 +71,7 @@
                 </select>
             </div>
 
-            <button class="rf-btn-primary rf-btn-full" @onclick="SubmitReturnAsync">تأكيد المرتجع وإعادة المخزون</button>
+            <button class="rf-btn-primary rf-btn-full" disabled="@isSubmitting" @onclick="SubmitReturnAsync">@(isSubmitting ? "جاري تسجيل المرتجع..." : "تأكيد المرتجع وإعادة المخزون")</button>
         </div>
     }
 </div>
@@ -80,6 +81,7 @@
     private SaleResponseDto? selectedSale;
     private Dictionary<Guid, decimal> returnQtys = new();
     private string reason = "العميل غيّر رأيه";
+    private bool isSubmitting;
 
     protected override async Task OnInitializedAsync()
     {
@@ -96,11 +98,17 @@
 
     private async Task SubmitReturnAsync()
     {
-        if (selectedSale is null) return;
+        if (selectedSale is null || isSubmitting) return;
         var lines = returnQtys.Where(kv => kv.Value > 0).Select(kv => new ReturnLineInput(kv.Key, kv.Value)).ToList();
         if (lines.Count == 0) { Pos.ShowToast("حدد كمية واحدة على الأقل", "warning"); return; }
+        var selectedTotal = selectedSale.Lines.Where(l => returnQtys.GetValueOrDefault(l.Id) > 0)
+            .Sum(l => (long)Math.Round(returnQtys[l.Id] * l.UnitPricePiasters, MidpointRounding.AwayFromZero));
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"تأكيد مرتجع الفاتورة {selectedSale.InvoiceNumber} بقيمة تقريبية {MoneyHelper.FormatEgp(selectedTotal)}؟ سيتم تسجيل عملية رد المبلغ وتحديث المخزون حسب سياسة الصنف.");
+        if (!confirmed) return;
 
+        isSubmitting = true;
         var res = await Api.CreateReturnAsync(new CreateReturnRequest(selectedSale.Id, reason, "cash", lines));
+        isSubmitting = false;
         if (res.Ok && res.Data is not null)
         {
             Pos.ShowToast($"تم تسجيل المرتجع بمبلغ {MoneyHelper.FormatEgp(res.Data.TotalPiasters)}", "success");

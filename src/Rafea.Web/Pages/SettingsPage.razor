@@ -1,7 +1,6 @@
 @page "/settings"
 @inject RafeaApiClient Api
 @inject PosStateService Pos
-@inject IJSRuntime JS
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -24,8 +23,8 @@
     {
         <div class="rf-empty">
             <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
-            <h2 class="rf-empty-title">الإعدادات للمالك فقط</h2>
-            <p class="rf-empty-desc">ليس لديك صلاحية تعديل إعدادات المتجر أو الهوية — تواصل مع المالك.</p>
+            <h2 class="rf-empty-title">الإعدادات للمالك أو المدير</h2>
+            <p class="rf-empty-desc">ليس لديك صلاحية تعديل إعدادات المتجر أو الهوية — تواصل مع مدير المحل.</p>
             <a href="more" class="rf-btn-secondary" style="text-decoration:none;margin-top:8px">رجوع</a>
         </div>
     }
@@ -174,6 +173,13 @@
 
     private async Task SaveGroupAsync()
     {
+        if (activeGroup == "brand" && draft.TryGetValue("brand.primary", out var primaryColor)
+            && !string.IsNullOrWhiteSpace(primaryColor)
+            && !System.Text.RegularExpressions.Regex.IsMatch(primaryColor.Trim(), "^#[0-9A-Fa-f]{6}$"))
+        {
+            Pos.ShowToast("لون الهوية لازم يكون بصيغة HEX مثل #9096F8", "warning");
+            return;
+        }
         isSaving = true;
         var groupUpdates = entries
             .Where(e => e.GroupName == activeGroup)
@@ -185,13 +191,9 @@
         {
             entries = res.Data;
             draft = entries.ToDictionary(e => e.Key, e => e.Value);
-            // Apply live brand primary CSS variable immediately without reload
-            if (draft.TryGetValue("brand.primary", out var primary) && !string.IsNullOrWhiteSpace(primary))
-            {
-                var safePrimary = primary.Replace("'", "").Replace("\"", "");
-                var jsExpr = "document.documentElement.style.setProperty('--rf-accent', '" + safePrimary + "')";
-                try { await JS.InvokeVoidAsync("eval", jsExpr); } catch { }
-            }
+            // Re-read the authoritative branding settings and apply the validated color.
+            if (activeGroup == "brand")
+                await Pos.RefreshBrandingAsync();
             Pos.ShowToast("تم حفظ الإعدادات وتسجيلها في الأوديت", "success");
         }
         else
@@ -229,28 +231,23 @@
     private async Task ApplyPreset(string hex)
     {
         draft["brand.primary"] = hex;
-        try
+        if (!entries.Any(e => e.Key == "brand.primary"))
         {
-            var mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/storage.js");
-            await mod.InvokeVoidAsync("setBrandPrimary", hex);
+            Pos.ShowToast("إعداد لون الهوية غير موجود في إعدادات السيرفر", "danger");
+            return;
         }
-        catch
+
+        var res = await Api.UpdateSettingEntriesAsync(new Dictionary<string, string> { ["brand.primary"] = hex });
+        if (res.Ok && res.Data is not null)
         {
-            var safe = hex.Replace("'", "").Replace("\"", "");
-            try { await JS.InvokeVoidAsync("eval", $"document.documentElement.style.setProperty('--rf-accent','{safe}'); document.documentElement.style.setProperty('--rf-accent-ink','{safe}')"); } catch { }
+            entries = res.Data;
+            draft = entries.ToDictionary(e => e.Key, e => e.Value);
+            await Pos.RefreshBrandingAsync();
+            Pos.ShowToast($"تم حفظ لون الثيم ({hex}) بشكل دائم", "success");
         }
-        if (entries.Any(e => e.Key == "brand.primary"))
+        else
         {
-            var res = await Api.UpdateSettingEntriesAsync(new Dictionary<string, string> { ["brand.primary"] = hex });
-            if (res.Ok && res.Data is not null)
-            {
-                entries = res.Data;
-                draft = entries.ToDictionary(e => e.Key, e => e.Value);
-                await Pos.RefreshBrandingAsync();
-                Pos.ShowToast($"تم حفظ لون الثيم ({hex}) بشكل دائم", "success");
-                return;
-            }
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر حفظ لون الهوية", "danger");
         }
-        Pos.ShowToast($"تم تطبيق لون الثيم ({hex})", "success");
     }
 }

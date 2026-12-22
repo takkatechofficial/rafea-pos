@@ -1,38 +1,46 @@
 (function () {
   const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
   const toAsciiDigits = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)));
+  const isNumericField = (el) => {
+    if (!(el instanceof HTMLInputElement)) return false;
+    return el.type === 'number' || el.type === 'tel' ||
+      el.inputMode === 'numeric' || el.inputMode === 'decimal' ||
+      el.dataset.numeric === 'true' || el.classList.contains('num');
+  };
 
-  // Scientific numeric input behavior:
-  // - Save previous value on focus.
-  // - Clear zero ("0", "0.00") so typing "10" produces "10" (never "010").
-  // - Select non-zero values so typing replaces them immediately.
-  // - On blur, restore previous value if left empty (unless data-allow-empty="true").
+  // Numeric UX: focus selects the whole existing number, so typing replaces it.
+  // If the user erases a value and leaves the field empty, restore the original
+  // value unless the field explicitly opts into an empty value.
   document.addEventListener('focusin', (e) => {
     const el = e.target;
-    if (!(el instanceof HTMLInputElement)) return;
-    const isNum = el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal';
-    if (!isNum) return;
-    const v = (el.value || '').trim();
-    el.dataset.prevVal = v;
-    if (v === '0' || v === '0.0' || v === '0.00') {
-      if (!el.placeholder) el.placeholder = v;
+    if (!isNumericField(el)) return;
+    const value = (el.value || '').trim();
+    el.dataset.prevVal = value;
+    if (value !== '') {
+      // Clearing is more reliable than select() on mobile type=number controls.
+      // The previous value is restored on blur only when the user leaves it empty.
+      if (!el.placeholder) el.placeholder = value;
+      // Change only the DOM value on focus. Do not dispatch input here:
+      // Blazor @bind must keep the previous model value until the user types.
       el.value = '';
-    } else if (v !== '') {
-      requestAnimationFrame(() => {
-        try { el.select(); } catch (_) {}
-      });
     }
   });
 
   document.addEventListener('blur', (e) => {
     const el = e.target;
-    if (!(el instanceof HTMLInputElement)) return;
-    const isNum = el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal';
-    if (!isNum || el.dataset.allowEmpty === 'true') return;
-    if ((el.value || '').trim() === '' && el.dataset.prevVal !== undefined && el.dataset.prevVal !== '') {
-      el.value = el.dataset.prevVal;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!isNumericField(el)) return;
+    if (el.dataset.allowEmpty === 'true') {
+      delete el.dataset.prevVal;
+      return;
     }
+    const current = (el.value || '').trim();
+    const previous = el.dataset.prevVal;
+    if (current === '' && previous !== undefined && previous !== '') {
+      el.value = previous;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    delete el.dataset.prevVal;
   }, true);
 
   document.addEventListener('input', (e) => {
@@ -44,8 +52,10 @@
         el.value = cleaned;
         try { el.setSelectionRange(cleaned.length, cleaned.length); } catch (_) {}
       }
-    } else if (el.inputMode === 'decimal') {
-      const cleaned = toAsciiDigits(el.value).replace(/[^0-9.]/g, '');
+    } else if (el.type === 'number' || el.inputMode === 'decimal' || el.dataset.numeric === 'true' || el.classList.contains('num')) {
+      let cleaned = toAsciiDigits(el.value).replace(/[٫,]/g, '.').replace(/[^0-9.]/g, '');
+      const dot = cleaned.indexOf('.');
+      if (dot >= 0) cleaned = cleaned.slice(0, dot + 1) + cleaned.slice(dot + 1).replace(/\./g, '');
       if (cleaned !== el.value) el.value = cleaned;
     }
   });

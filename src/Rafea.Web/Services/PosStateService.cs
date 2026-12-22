@@ -115,6 +115,12 @@ public sealed class PosStateService
                 }
                 catch { }
             }
+            try
+            {
+                var themeUserKey = CurrentSession?.User.Id.ToString() ?? "guest";
+                Theme = await storage.InvokeAsync<string>("getUserTheme", themeUserKey) ?? "light";
+            }
+            catch { }
             var phonesJson = await storage.InvokeAsync<string?>("loadKv", "recent_phones");
             if (!string.IsNullOrWhiteSpace(phonesJson))
             {
@@ -180,19 +186,23 @@ public sealed class PosStateService
 
     public async Task ApplyBrandingAsync()
     {
-        if (Branding is null) return;
+        if (Branding is null || string.IsNullOrWhiteSpace(Branding.PrimaryColor)) return;
         try
         {
-            await _js.InvokeVoidAsync("eval", $"document.documentElement.style.setProperty('--rf-accent','{EscapeCss(Branding.PrimaryColor)}'); document.documentElement.style.setProperty('--rf-accent-ink','{EscapeCss(Branding.PrimaryColor)}'); document.documentElement.style.setProperty('--rf-success','{EscapeCss("#4ECDC4")}');");
+            var module = await _js.InvokeAsync<IJSObjectReference>("import", "./js/storage.js");
+            try
+            {
+                await module.InvokeAsync<bool>("setBrandPrimary", Branding.PrimaryColor);
+            }
+            finally
+            {
+                await module.DisposeAsync();
+            }
         }
-        catch { }
-    }
-
-    private static string EscapeCss(string? v)
-    {
-        var s = (v ?? "").Trim();
-        if (s.Length > 20) s = s[..20];
-        return new string(s.Where(c => char.IsLetterOrDigit(c) || c is '#' or '(' or ')' or ',' or '.' or '%' or ' ').ToArray());
+        catch
+        {
+            // Keep the default accessible theme when local browser storage is unavailable.
+        }
     }
 
     public async Task RefreshShiftAsync()
@@ -231,6 +241,12 @@ public sealed class PosStateService
         {
             await storage.InvokeVoidAsync("saveKv", "auth_session",
                 session is null ? "" : JsonSerializer.Serialize(session, JsonOpts));
+            try
+            {
+                var themeUserKey = session?.User.Id.ToString() ?? "guest";
+                Theme = await storage.InvokeAsync<string>("getUserTheme", themeUserKey) ?? "light";
+            }
+            catch { }
         }
         Notify();
     }
@@ -241,7 +257,12 @@ public sealed class PosStateService
         var storage = await GetStorageAsync();
         if (storage is not null)
         {
-            try { Theme = await storage.InvokeAsync<string>("setTheme", next); } catch { Theme = next; }
+            try
+            {
+                var themeUserKey = CurrentSession?.User.Id.ToString() ?? "guest";
+                Theme = await storage.InvokeAsync<string>("setUserTheme", themeUserKey, next);
+            }
+            catch { Theme = next; }
         }
         else
         {
@@ -527,15 +548,24 @@ public sealed class PosStateService
             foreach (var item in items)
             {
                 var status = item.TryGetProperty("status", out var sp) ? sp.GetString() ?? "Pending" : "Pending";
-                if (status is not ("Pending" or "RetryableError")) continue;
                 var id = item.TryGetProperty("idempotencyKey", out var kp) ? kp.GetString() : null;
                 var payloadJson = item.TryGetProperty("payloadJson", out var pp) ? pp.GetString() : null;
+                if (status == "Syncing")
+                {
+                    var lastAttemptMs = item.TryGetProperty("lastAttemptAt", out var lap) && lap.TryGetInt64(out var lav) ? lav : 0;
+                    var staleBefore = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeMilliseconds();
+                    if (lastAttemptMs > staleBefore) continue; // another tab may still be syncing it
+                    status = "RetryableError";
+                    if (!string.IsNullOrWhiteSpace(id))
+                        await storage.InvokeVoidAsync("updateOutbox", id, new { status, errorCode = "INTERRUPTED_SYNC", errorMessage = "انقطعت محاولة المزامنة السابقة؛ سيتم إعادة المحاولة بنفس رقم التتبع" });
+                }
+                if (status is not ("Pending" or "RetryableError")) continue;
                 var attempts = item.TryGetProperty("attempts", out var ap) && ap.TryGetInt32(out var av) ? av : 0;
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(payloadJson)) continue;
                 try
                 {
                     var req = JsonSerializer.Deserialize<CreateSaleRequest>(payloadJson, JsonOpts);
-                    if (req is not null)
+                    if (req is not null && batch.Count < 500)
                         batch.Add((id, req, attempts));
                 }
                 catch
@@ -564,11 +594,26 @@ public sealed class PosStateService
             if (syncRes.Ok && syncRes.Data is not null)
             {
                 IsOffline = false;
-                var acceptedKeys = syncRes.Data.Accepted
-                    .Select(s => s.Id.ToString())
-                    .ToList();
+                // The API processes at most 500 entries per request. If its response
+                // does not account for the entire batch, keep every local record rather
+                // than assuming missing acknowledgements were accepted.
+                if (syncRes.Data.Accepted.Count + syncRes.Data.Rejected.Count != batch.Count)
+                {
+                    foreach (var b in batch)
+                    {
+                        await storage.InvokeVoidAsync("updateOutbox", b.Key, new
+                        {
+                            status = "RetryableError",
+                            errorCode = "SYNC_ACK_MISMATCH",
+                            errorMessage = "رد السيرفر لم يؤكد نتيجة كل الفواتير؛ تم الاحتفاظ بها محليًا بأمان",
+                            lastAttemptAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                        });
+                    }
+                    await ReloadOutboxAsync();
+                    ShowToast("رد المزامنة غير مكتمل — تم الاحتفاظ بالفواتير المحلية دون حذف", "danger");
+                    return;
+                }
 
-                // Remove only ACKed sales; server preserves idempotency by IdempotencyKey
                 var rejectedByKey = syncRes.Data.Rejected
                     .Where(r => r.IdempotencyKey.HasValue)
                     .ToDictionary(r => r.IdempotencyKey!.Value.ToString(), r => r, StringComparer.OrdinalIgnoreCase);

@@ -992,11 +992,18 @@ v1.MapPost("/public/privacy/request", async (PrivacyActionRequest req, ICustomer
     return res.IsSuccess ? Results.Ok(res.Value) : ToProblem(res.Error!, ctx);
 }).AllowAnonymous().RequireRateLimiting("Auth");
 
-v1.MapGet("/orders", async (string? status, IOnlineOrderService online, CancellationToken ct) =>
-    Results.Ok(await online.GetOrdersAsync(status, ct))).RequireAuthorization("OrdersManage");
+v1.MapGet("/orders", async (string? status, IOnlineOrderService online, HttpContext ctx, CancellationToken ct) =>
+{
+    var orders = await online.GetOrdersAsync(status, ct);
+    // Drivers receive only orders that have passed payment review and preparation.
+    if (ctx.User.IsInRole("Driver"))
+        orders = orders.Where(o => o.Fulfilment == "Delivery" && (o.Status is "Ready" or "OutForDelivery" or "Delivered")).ToList();
+    return Results.Ok(orders);
+}).RequireAuthorization("OrdersManage");
 
 v1.MapGet("/orders/{id:guid}/proof", async (Guid id, RafeaDbContext db, HttpContext ctx, CancellationToken ct) =>
 {
+    if (ctx.User.IsInRole("Driver")) return (IResult)Results.Forbid();
     var order = await db.OnlineOrders.AsNoTracking()
         .Include(o => o.PaymentProofs)
         .FirstOrDefaultAsync(o => o.Id == id, ct);
@@ -1044,18 +1051,40 @@ v1.MapGet("/orders/{id:guid}/proof", async (Guid id, RafeaDbContext db, HttpCont
 
 v1.MapPost("/orders/{id:guid}/verify-payment", async (Guid id, IOnlineOrderService online, HttpContext ctx, CancellationToken ct) =>
 {
+    if (ctx.User.IsInRole("Driver")) return (IResult)Results.Forbid();
     var res = await online.VerifyPaymentAsync(id, ct);
     return res.IsSuccess ? Results.Ok(res.Value) : ToProblem(res.Error!, ctx);
 }).RequireAuthorization("OrdersVerifyPay");
 
 v1.MapPost("/orders/{id:guid}/reject", async (Guid id, RejectOrderRequest req, IOnlineOrderService online, HttpContext ctx, CancellationToken ct) =>
 {
+    if (ctx.User.IsInRole("Driver")) return (IResult)Results.Forbid();
     var res = await online.RejectPaymentAsync(id, req.Reason, ct);
     return res.IsSuccess ? Results.Ok(res.Value) : ToProblem(res.Error!, ctx);
 }).RequireAuthorization("OrdersManage");
 
-v1.MapPost("/orders/{id:guid}/status", async (Guid id, string status, IOnlineOrderService online, HttpContext ctx, CancellationToken ct) =>
+v1.MapPost("/orders/{id:guid}/status", async (Guid id, string status, IOnlineOrderService online, RafeaDbContext db, HttpContext ctx, CancellationToken ct) =>
 {
+    var currentOrder = await db.OnlineOrders.AsNoTracking()
+        .Where(o => o.Id == id)
+        .Select(o => new { Status = o.Status.ToString(), o.Fulfilment })
+        .FirstOrDefaultAsync(ct);
+    if (currentOrder is null) return (IResult)Results.NotFound();
+
+    if (ctx.User.IsInRole("Driver"))
+    {
+        var allowedForDriver = currentOrder.Fulfilment == "Delivery"
+            && ((currentOrder.Status == "Ready" && status == "OutForDelivery")
+                || (currentOrder.Status == "OutForDelivery" && status == "Delivered"));
+        if (!allowedForDriver) return (IResult)Results.Forbid();
+    }
+    else if (currentOrder.Fulfilment == "Delivery"
+        && currentOrder.Status == "Ready"
+        && (status is "OutForDelivery" or "Delivered"))
+    {
+        return (IResult)Results.Problem(statusCode: StatusCodes.Status409Conflict,
+            title: "طلب التوصيل لازم يستلمه الطيار من شاشة التوصيل");
+    }
     var res = await online.UpdateStatusAsync(id, status, ct);
     return res.IsSuccess ? Results.Ok(res.Value) : ToProblem(res.Error!, ctx);
 }).RequireAuthorization("OrdersManage");

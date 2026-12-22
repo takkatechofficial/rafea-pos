@@ -1,5 +1,6 @@
 @page "/sync"
 @inject PosStateService Pos
+@inject IJSRuntime JS
 @implements IDisposable
 
 <header class="rf-topbar">
@@ -88,7 +89,7 @@
                     <button class="rf-btn-primary" style="height:40px" @onclick="() => Pos.RetryOutboxItemAsync(e.IdempotencyKey)">
                         إعادة المحاولة
                     </button>
-                    <button class="rf-btn-danger-outline" style="height:40px" @onclick="() => Pos.RemoveOutboxItemAsync(e.IdempotencyKey)">
+                    <button class="rf-btn-danger-outline" style="height:40px" @onclick="() => ConfirmRemoveAsync(e.IdempotencyKey)">
                         حذف بعد المراجعة
                     </button>
                 </div>
@@ -105,6 +106,12 @@
     }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task ConfirmRemoveAsync(string key)
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm", "حذف الفاتورة المحلية نهائيًا؟ لا تفعل ذلك إلا بعد مراجعة سبب الرفض والتأكد من حفظ الفاتورة في مكان آمن.");
+        if (confirmed) await Pos.RemoveOutboxItemAsync(key);
+    }
 
     public void Dispose() => Pos.Changed -= OnChanged;
 

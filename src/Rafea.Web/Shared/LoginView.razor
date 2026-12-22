@@ -1,4 +1,4 @@
-﻿@inject RafeaApiClient Api
+@inject RafeaApiClient Api
 @inject PosStateService Pos
 @inject NavigationManager Nav
 
@@ -11,8 +11,15 @@
     </div>
 
     <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:16px">
-        <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
-        <h1 style="font-size:22px;font-weight:700;margin:0">سوبر ماركت الرافع</h1>
+        @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
+        {
+            <img src="@Pos.Branding.LogoUrl" alt="شعار المحل" style="width:112px;height:76px;object-fit:contain" />
+        }
+        else
+        {
+            <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
+        }
+        <h1 style="font-size:22px;font-weight:700;margin:0">@(Pos.Branding?.StoreName ?? "سوبر ماركت الرافع")</h1>
         <div style="font-size:13px;color:var(--rf-ink-2)">نظام كاشير ومخزون ومبيعات</div>
     </div>
 
@@ -21,14 +28,24 @@
             <RafeaIcon Name="store" />
         </div>
         <div style="flex:1">
-            <div style="font-size:16px;font-weight:700">المتجر الأونلاين (مستخدم عادي)</div>
+            <div style="font-size:16px;font-weight:700">تسوّق أونلاين</div>
             <div style="font-size:12px;color:var(--rf-ink-2)">تصفح الأصناف، اطلب، وحوّل بدون تسجيل دخول</div>
         </div>
         <span style="font-size:13px;font-weight:700;color:var(--rf-accent-ink)">دخول مباشر</span>
     </a>
 
     <div class="rf-card" style="margin-top:4px">
-        <div style="font-size:14px;font-weight:700;margin-bottom:10px;color:var(--rf-ink-1)">Log In</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:12px;color:var(--rf-ink-1)">
+            @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
+            {
+                <img src="@Pos.Branding.LogoUrl" alt="" style="width:58px;height:40px;object-fit:contain" />
+            }
+            else
+            {
+                <span class="rf-logo-tint rf-logo-tint-sm" aria-hidden="true"></span>
+            }
+            <strong style="font-size:16px;letter-spacing:.02em">Log in</strong>
+        </div>
 
         <div class="rf-field" style="margin-bottom:12px">
             <label class="rf-label">رقم الموبايل</label>
@@ -61,28 +78,9 @@
         </button>
 
         <div style="margin-top:10px;font-size:12px;color:var(--rf-ink-2);text-align:center;line-height:1.7">
-            الدخول مخصص للموظفين فقط.
+            سجّل دخولك لإدارة الكاشير والمخزون والطلبات حسب صلاحيات حسابك.
         </div>
 
-        <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--rf-line)">
-            <div style="font-size:12px;color:var(--rf-ink-2);margin-bottom:8px;text-align:center">
-                تجربة دخول سريع — ديمو (الرقم السري: <bdi class="num">1234</bdi>)
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
-                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01013818318"))" disabled="@isBusy">
-                    كاشير
-                </button>
-                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000003"))" disabled="@isBusy">
-                    طيار
-                </button>
-                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000004"))" disabled="@isBusy">
-                    مكس (كاشير+طيار)
-                </button>
-                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000001"))" disabled="@isBusy">
-                    مالك / مدير
-                </button>
-            </div>
-        </div>
         <div style="margin-top:10px;display:flex;justify-content:center;gap:14px;flex-wrap:wrap">
             <a href="store" style="font-size:13px;color:var(--rf-accent-ink);text-decoration:none;font-weight:600">العودة للمتجر</a>
             <a href="my-orders" style="font-size:13px;color:var(--rf-ink-2);text-decoration:none;font-weight:600">حسابي وطلباتي السابقة</a>
@@ -97,13 +95,6 @@
     private string? error;
     private bool isBusy;
     private bool showPassword;
-
-    private void FillDemo(string demoPhone)
-    {
-        phone = demoPhone;
-        secret = "1234";
-        error = null;
-    }
 
     private async Task LoginAsync()
     {

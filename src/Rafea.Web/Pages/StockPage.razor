@@ -1,6 +1,7 @@
 @page "/stock"
 @inject RafeaApiClient Api
 @inject PosStateService Pos
+@inject IJSRuntime JS
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -30,8 +31,17 @@
     {
     @if (tab is "levels" or "low")
     {
+        <div class="rf-card" style="margin-bottom:10px;display:flex;flex-direction:column;gap:5px">
+            <strong>إزاي تزود مخزون صنف خلص؟</strong>
+            <span style="font-size:13px;color:var(--rf-ink-2);line-height:1.6">ابحث عن الصنف بالاسم، واضغط «+ زود مخزون»، اكتب الكمية اللي وصلت للمحل ثم اضغط «حفظ وزيادة المخزون». الزيادة هتتسجل كحركة مخزون.</span>
+        </div>
+        <input class="rf-input-search" type="search" placeholder="ابحث عن صنف في المخزون..." @bind="stockSearch" @bind:event="oninput" />
+        @if (!FilteredLevels.Any())
+        {
+            <div class="rf-empty"><RafeaIcon Name="search" CssClass="rf-icon-lg" /><div class="rf-empty-title">لا توجد أصناف مطابقة</div></div>
+        }
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
-            @foreach (var s in levels)
+            @foreach (var s in FilteredLevels)
             {
                 <div class="rf-list-row">
                     <div style="flex:1;min-width:0">
@@ -43,7 +53,10 @@
                             <div class="num" style="font-weight:700;color:@(s.IsLowStock ? "var(--rf-danger)" : "var(--rf-success)")">@s.Quantity @s.BaseUnit</div>
                             <div style="font-size:11px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(s.CostValuePiasters)</div>
                         </div>
-                        <button type="button" class="rf-chip active" style="white-space:nowrap" @onclick="() => OpenRestock(s)">+ زود مخزون</button>
+                        @if (CanAdjustStock)
+                        {
+                            <button type="button" class="rf-chip active" style="white-space:nowrap" @onclick="() => OpenRestock(s)">+ زود مخزون</button>
+                        }
                     </div>
                 </div>
             }
@@ -86,7 +99,14 @@
     }
     else if (tab == "counts")
     {
-        <button class="rf-btn-primary rf-btn-full" @onclick="CreateNewCountAsync">بدء جلسة جرد جديدة</button>
+        @if (CanCountStock)
+        {
+            <button class="rf-btn-primary rf-btn-full" @onclick="CreateNewCountAsync">بدء جلسة جرد جديدة</button>
+        }
+        else
+        {
+            <div class="rf-badge warning" style="margin-bottom:10px">عرض الجرد متاح، أما إنشاء الجلسات واعتمادها فيحتاج صلاحية stock.count.</div>
+        }
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
             @foreach (var c in counts)
             {
@@ -95,13 +115,13 @@
                         <div class="rf-cart-name">@c.Name</div>
                         <div class="rf-cart-meta">@c.Status · @c.Lines.Count أصناف</div>
                     </div>
-                    @if (c.Status != "Approved")
-                    {
-                        <button class="rf-btn-secondary" style="height:38px" @onclick="() => ApproveCountAsync(c.Id)">اعتماد</button>
-                    }
-                    else
+                    @if (c.Status == "Approved")
                     {
                         <span class="rf-badge success">معتمد</span>
+                    }
+                    else if (CanCountStock)
+                    {
+                        <button class="rf-btn-secondary" style="height:38px" @onclick="() => ApproveCountAsync(c.Id)">اعتماد</button>
                     }
                 </div>
             }
@@ -148,10 +168,16 @@
 
 @code {
     private string tab = "levels";
+    private bool CanAdjustStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.adjust");
+    private bool CanCountStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.count");
     private StockLevelDto? restockItem;
     private decimal restockQty = 10;
     private string restockNote = "توريد سريع";
     private bool isRestocking;
+    private string stockSearch = "";
+    private IEnumerable<StockLevelDto> FilteredLevels => string.IsNullOrWhiteSpace(stockSearch)
+        ? levels
+        : levels.Where(s => s.ItemNameAr.Contains(stockSearch.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private void OpenRestock(StockLevelDto item)
     {
@@ -162,19 +188,33 @@
 
     private async Task ConfirmRestockAsync()
     {
-        if (restockItem is null || restockQty <= 0) return;
+        if (restockItem is null || restockQty <= 0 || isRestocking) return;
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"تأكيد زيادة مخزون {restockItem.ItemNameAr} بمقدار {restockQty} {restockItem.BaseUnit}؟");
+        if (!confirmed) return;
         isRestocking = true;
-        var res = await Api.AdjustStockAsync(new AdjustStockRequest(restockItem.ItemId, restockQty, "Restock", restockNote));
-        isRestocking = false;
-        if (res.Ok)
+        try
         {
-            Pos.ShowToast($"تمت إضافة {restockQty} {restockItem.BaseUnit} إلى {restockItem.ItemNameAr}", "success");
-            restockItem = null;
-            await LoadTab(tab);
+            var itemName = restockItem.ItemNameAr;
+            var unit = restockItem.BaseUnit;
+            var res = await Api.AdjustStockAsync(new AdjustStockRequest(restockItem.ItemId, restockQty, "Restock", restockNote));
+            if (res.Ok)
+            {
+                Pos.ShowToast($"تمت إضافة {restockQty} {unit} إلى {itemName}", "success");
+                restockItem = null;
+                await LoadTab(tab);
+            }
+            else
+            {
+                Pos.ShowToast(res.Problem?.Title ?? "تعذر زيادة المخزون — تأكد من الصلاحية", "danger");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            Pos.ShowToast(res.Problem?.Title ?? "تعذر زيادة المخزون — تأكد من الصلاحية", "danger");
+            Pos.ShowToast($"تعذر الاتصال أثناء زيادة المخزون: {ex.Message}", "danger");
+        }
+        finally
+        {
+            isRestocking = false;
         }
     }
 
@@ -212,13 +252,24 @@
 
     private async Task CreateNewCountAsync()
     {
+        var confirmed = await JS.InvokeAsync<bool>("confirm", "بدء جلسة جرد جديدة؟ لن يتم تعديل المخزون إلا بعد اعتماد نتيجة الجرد.");
+        if (!confirmed) return;
         var r = await Api.CreateStockCountAsync(new CreateStockCountRequest($"جرد {DateTime.Now:dd/MM HH:mm}", false));
         if (r.Ok) { await LoadTab("counts"); Pos.ShowToast("تم إنشاء جلسة الجرد", "success"); }
+        else Pos.ShowToast(r.Problem?.Title ?? "تعذر بدء جلسة الجرد", "danger");
     }
 
     private async Task ApproveCountAsync(Guid id)
     {
+        var count = counts.FirstOrDefault(c => c.Id == id);
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"اعتماد الجرد {(count?.Name ?? id.ToString())} وتطبيق فروق الكميات على المخزون؟");
+        if (!confirmed) return;
         var r = await Api.ApproveStockCountAsync(id);
-        if (r.Ok) { await LoadTab("counts"); Pos.ShowToast("تم اعتماد الجرد وتسوية المخزون", "success"); }
+        if (r.Ok)
+        {
+            await LoadTab("counts");
+            Pos.ShowToast("تم اعتماد الجرد وتسوية المخزون", "success");
+        }
+        else Pos.ShowToast(r.Problem?.Title ?? "تعذر اعتماد الجرد", "danger");
     }
 }

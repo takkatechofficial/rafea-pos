@@ -539,6 +539,8 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
             .Include(o => o.StatusHistory)
             .FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null) return AppResult<OnlineOrderDto>.Fail("ORDER_NOT_FOUND", "الطلب غير موجود", 404);
+        if (order.Status is not (OnlineOrderStatus.AwaitingTransfer or OnlineOrderStatus.PaymentUnderReview))
+            return AppResult<OnlineOrderDto>.Fail("PAYMENT_STATE_INVALID", "لا يمكن مراجعة الدفع في حالة الطلب الحالية", 409);
         if (order.PaymentProofs.Count == 0 && string.IsNullOrWhiteSpace(order.PaymentProofPath))
             return AppResult<OnlineOrderDto>.Fail("PAYMENT_PROOF_REQUIRED", "الطلب مش عليه إثبات تحويل", 409);
 
@@ -577,6 +579,10 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
             .Include(o => o.StatusHistory)
             .FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null) return AppResult<OnlineOrderDto>.Fail("ORDER_NOT_FOUND", "الطلب غير موجود", 404);
+        if (order.Status is not (OnlineOrderStatus.AwaitingTransfer or OnlineOrderStatus.PaymentUnderReview))
+            return AppResult<OnlineOrderDto>.Fail("PAYMENT_STATE_INVALID", "لا يمكن رفض إثبات الدفع في حالة الطلب الحالية", 409);
+        if (string.IsNullOrWhiteSpace(reason))
+            return AppResult<OnlineOrderDto>.Fail("REJECTION_REASON_REQUIRED", "اكتب سبب رفض التحويل", 400);
 
         var from = order.Status.ToString();
         order.Status = OnlineOrderStatus.Rejected;
@@ -599,8 +605,8 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
         if (from == to) return true;
         return (from, to) switch
         {
-            (OnlineOrderStatus.AwaitingTransfer, OnlineOrderStatus.PaymentUnderReview or OnlineOrderStatus.Paid or OnlineOrderStatus.Rejected or OnlineOrderStatus.Cancelled) => true,
-            (OnlineOrderStatus.PaymentUnderReview, OnlineOrderStatus.Paid or OnlineOrderStatus.Confirmed or OnlineOrderStatus.Rejected or OnlineOrderStatus.Cancelled) => true,
+            (OnlineOrderStatus.AwaitingTransfer, OnlineOrderStatus.PaymentUnderReview or OnlineOrderStatus.Rejected or OnlineOrderStatus.Cancelled) => true,
+            (OnlineOrderStatus.PaymentUnderReview, OnlineOrderStatus.Rejected or OnlineOrderStatus.Cancelled) => true,
             (OnlineOrderStatus.Paid, OnlineOrderStatus.Confirmed or OnlineOrderStatus.Preparing or OnlineOrderStatus.Ready or OnlineOrderStatus.Cancelled) => true,
             (OnlineOrderStatus.Confirmed, OnlineOrderStatus.Preparing or OnlineOrderStatus.Ready or OnlineOrderStatus.Cancelled) => true,
             (OnlineOrderStatus.Preparing, OnlineOrderStatus.Ready or OnlineOrderStatus.OutForDelivery or OnlineOrderStatus.Cancelled) => true,
@@ -620,8 +626,8 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
         if (order is null) return AppResult<OnlineOrderDto>.Fail("ORDER_NOT_FOUND", "الطلب غير موجود", 404);
         if (!Enum.TryParse<OnlineOrderStatus>(status, true, out var next))
             return AppResult<OnlineOrderDto>.Fail("STATUS_INVALID", "حالة غير صالحة", 400);
-        if (next == OnlineOrderStatus.Paid && order.PaymentProofs.Count == 0 && string.IsNullOrWhiteSpace(order.PaymentProofPath))
-            return AppResult<OnlineOrderDto>.Fail("PAYMENT_PROOF_REQUIRED", "الطلب مش عليه إثبات تحويل", 409);
+        if (next == OnlineOrderStatus.Paid)
+            return AppResult<OnlineOrderDto>.Fail("PAYMENT_REQUIRES_VERIFICATION", "تأكيد الدفع لازم يتم من شاشة مراجعة إثبات التحويل", 403);
         if (!IsAllowedTransition(order.Status, next))
             return AppResult<OnlineOrderDto>.Fail("INVALID_ORDER_TRANSITION", $"لا يمكن نقل الطلب من {order.Status} إلى {next}", 409);
 

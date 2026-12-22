@@ -1,6 +1,8 @@
 @page "/orders"
 @inject RafeaApiClient Api
 @inject PosStateService Pos
+@inject IJSRuntime JS
+@implements IDisposable
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -91,7 +93,14 @@
                 <div style="display:flex;flex-wrap:wrap;gap:8px">
                     @if (o.Status is "AwaitingTransfer" or "PaymentUnderReview")
                     {
-                        <button class="rf-btn-primary" style="height:40px;flex:1" disabled="@(!hasProof)" @onclick="() => VerifyAsync(o.Id)">تأكيد الدفع</button>
+                        @if (CanVerifyPayments)
+                        {
+                            <button class="rf-btn-primary" style="height:40px;flex:1" disabled="@(!hasProof)" @onclick="() => VerifyAsync(o.Id)">تأكيد الدفع بعد مراجعة الصورة</button>
+                        }
+                        else
+                        {
+                            <span class="rf-badge warning">تأكيد التحويل يحتاج صلاحية المدير</span>
+                        }
                         <button class="rf-btn-danger-outline" style="height:40px" @onclick="() => OpenReject(o.Id)">رفض</button>
                     }
                     else if (o.Status == "Paid")
@@ -106,10 +115,13 @@
                     {
                         <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Ready")'>جاهز</button>
                     }
+                    else if (o.Status == "Ready" && o.Fulfilment == "Pickup")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Delivered")'>تم الاستلام من الفرع</button>
+                    }
                     else if (o.Status == "Ready")
                     {
-                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "OutForDelivery")'>خرج للتوصيل</button>
-                        <button class="rf-btn-secondary" style="height:40px" @onclick='() => TransitionAsync(o.Id, "Delivered")'>تم الاستلام</button>
+                        <div class="rf-badge info">جاهز — سيظهر في شاشة الطيار لاستلامه</div>
                     }
                     else if (o.Status == "OutForDelivery")
                     {
@@ -152,27 +164,59 @@
 
 @code {
     private bool CanViewOrders =>
-        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" or "Driver"
-        || (Pos.CurrentSession?.User.Permissions?.Contains("orders.manage", StringComparer.OrdinalIgnoreCase) ?? false);
+        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager"
+        || Pos.HasPermission("orders.manage");
+    private bool CanVerifyPayments =>
+        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager"
+        || Pos.HasPermission("orders.verify.payment");
     private List<OnlineOrderDto> orders = new();
     private string statusFilter = "";
     private Guid? rejectOrderId;
     private string rejectReason = "";
     private string? previewProofUrl;
     private readonly Dictionary<Guid, string> proofImages = new();
+    private readonly HashSet<Guid> knownOrderIds = new();
+    private readonly CancellationTokenSource pollCts = new();
+    private bool firstLoadComplete;
 
-    protected override async Task OnInitializedAsync() => await LoadAsync("");
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync("");
+        _ = PollOrdersAsync(pollCts.Token);
+    }
 
-    private async Task LoadAsync(string status)
+    private async Task PollOrdersAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+                await InvokeAsync(() => LoadAsync(statusFilter, silent: true));
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        pollCts.Cancel();
+        pollCts.Dispose();
+    }
+
+    private async Task LoadAsync(string status, bool silent = false)
     {
         statusFilter = status;
         var res = await Api.GetOrdersAsync(string.IsNullOrEmpty(status) ? null : status);
         if (res.Ok && res.Data is not null)
         {
+            var incoming = res.Data.Where(o => !knownOrderIds.Contains(o.Id)).ToList();
+            if (firstLoadComplete && incoming.Count > 0)
+                Pos.ShowToast($"وصل {incoming.Count} طلب جديد — راجع حالة الدفع وصورة التحويل", "warning");
+            foreach (var order in res.Data) knownOrderIds.Add(order.Id);
             orders = res.Data;
             proofImages.Clear();
+            firstLoadComplete = true;
         }
-        else if (!res.Ok) Pos.ShowToast(res.Problem?.Title ?? "ممنوع الوصول للطلبات", "danger");
+        else if (!res.Ok && !silent) Pos.ShowToast(res.Problem?.Title ?? "ممنوع الوصول للطلبات", "danger");
     }
 
     private async Task LoadProofAsync(Guid id)
@@ -188,8 +232,11 @@
 
     private async Task VerifyAsync(Guid id)
     {
+        var order = orders.FirstOrDefault(o => o.Id == id);
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"هل تحققت من صورة التحويل والمبلغ لطلب {order?.Code ?? id.ToString()}؟ تأكيد الدفع سيجهّز الطلب للانتقال إلى التجهيز.");
+        if (!confirmed) return;
         var r = await Api.VerifyOrderPaymentAsync(id);
-        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم تأكيد الدفع", "success"); }
+        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم تأكيد الدفع. بعد تجهيز الطلب ووضعه «جاهز» سيظهر للطيار بالعنوان والتفاصيل.", "success"); }
         else Pos.ShowToast(r.Problem?.Title ?? "تعذر تأكيد الدفع", "danger");
     }
 
@@ -202,6 +249,9 @@
     private async Task ConfirmRejectAsync()
     {
         if (!rejectOrderId.HasValue || string.IsNullOrWhiteSpace(rejectReason)) return;
+        var order = orders.FirstOrDefault(o => o.Id == rejectOrderId.Value);
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"رفض طلب {order?.Code ?? rejectOrderId.Value.ToString()}؟ السبب: {rejectReason.Trim()}");
+        if (!confirmed) return;
         var r = await Api.RejectOrderPaymentAsync(rejectOrderId.Value, rejectReason.Trim());
         rejectOrderId = null;
         if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم رفض الطلب وتحرير الحجز", "warning"); }
@@ -210,8 +260,12 @@
 
     private async Task TransitionAsync(Guid id, string next)
     {
+        var order = orders.FirstOrDefault(o => o.Id == id);
+        var nextAr = next switch { "Confirmed" => "تأكيد الطلب", "Preparing" => "بدء التجهيز", "Ready" => "تجهيز الطلب كجاهز للطيار", "OutForDelivery" => "إرساله للتوصيل", "Delivered" => "تسجيل التسليم", _ => next };
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"{nextAr} للطلب {order?.Code ?? id.ToString()}؟");
+        if (!confirmed) return;
         var r = await Api.UpdateOrderStatusAsync(id, next);
-        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم تحديث حالة الطلب", "success"); }
+        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast(next == "Ready" ? "الطلب جاهز وسيظهر في شاشة الطيار بالعنوان والتفاصيل" : "تم تحديث حالة الطلب", "success"); }
         else Pos.ShowToast(r.Problem?.Title ?? "انتقال غير مسموح", "danger");
     }
 

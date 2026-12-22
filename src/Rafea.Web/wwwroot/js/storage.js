@@ -159,6 +159,29 @@ export function setTheme(theme) {
   return next;
 }
 
+
+export function getUserTheme(userId) {
+  const id = (userId || 'guest').toString().replace(/[^a-zA-Z0-9_-]/g, '');
+  try {
+    const userTheme = localStorage.getItem(`rafea_theme_user_${id}`);
+    const next = userTheme || localStorage.getItem('rafea_theme') || 'light';
+    document.documentElement.setAttribute('data-theme', next === 'dark' ? 'dark' : 'light');
+    return next === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function setUserTheme(userId, theme) {
+  const id = (userId || 'guest').toString().replace(/[^a-zA-Z0-9_-]/g, '');
+  const next = theme === 'dark' ? 'dark' : 'light';
+  try {
+    localStorage.setItem(`rafea_theme_user_${id}`, next);
+    document.documentElement.setAttribute('data-theme', next);
+  } catch { }
+  return next;
+}
+
 export function getBrandPrimary() {
   try {
     return localStorage.getItem('rafea_brand_primary') || '';
@@ -169,12 +192,17 @@ export function getBrandPrimary() {
 
 export function setBrandPrimary(hex) {
   const clean = (hex || '').trim();
-  if (!clean) return;
+  // Accept only a complete CSS hex color. Never pass a settings value to eval
+  // or interpolate arbitrary text into CSS declarations.
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return false;
   try {
     localStorage.setItem('rafea_brand_primary', clean);
     document.documentElement.style.setProperty('--rf-accent', clean);
     document.documentElement.style.setProperty('--rf-accent-ink', clean);
-  } catch { }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getConsent() {

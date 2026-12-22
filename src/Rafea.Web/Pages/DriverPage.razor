@@ -1,6 +1,8 @@
 @page "/driver"
 @inject RafeaApiClient Api
 @inject PosStateService Pos
+@inject IJSRuntime JS
+@implements IDisposable
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -13,6 +15,7 @@
         </div>
     </div>
     <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تغيير مظهري الشخصي" title="تغيير المظهر"><RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" /></button>
         <button class="rf-icon-btn" @onclick="LoadOrdersAsync" aria-label="تحديث الطلبات" title="تحديث">
             <RafeaIcon Name="refresh" />
         </button>
@@ -166,7 +169,7 @@
                 </div>
 
                 <!-- Primary Status Action -->
-                @if (o.Status is "Paid" or "Ready")
+                @if (o.Status == "Ready")
                 {
                     <button class="rf-btn-primary rf-btn-full" disabled="@(busyOrderId == o.Id)" @onclick='() => UpdateStatusAsync(o.Id, "OutForDelivery")'>
                         <RafeaIcon Name="truck" CssClass="rf-icon-sm" />
@@ -191,24 +194,42 @@
     private bool isLoading = true;
     private string? loadError;
     private Guid? busyOrderId;
+    private readonly HashSet<Guid> knownReadyIds = new();
+    private readonly CancellationTokenSource pollCts = new();
+    private bool firstLoadComplete;
 
     private List<OnlineOrderDto> DeliveryOrders => allOrders
-        .Where(o => o.Status is "Paid" or "Ready" or "OutForDelivery" or "Delivered")
+        .Where(o => o.Fulfilment == "Delivery" && (o.Status is "Ready" or "OutForDelivery" or "Delivered"))
         .ToList();
 
-    private int ReadyCount => DeliveryOrders.Count(o => o.Status is "Paid" or "Ready");
+    private int ReadyCount => DeliveryOrders.Count(o => o.Status == "Ready");
     private int ActiveCount => DeliveryOrders.Count(o => o.Status == "OutForDelivery");
     private int DeliveredCount => DeliveryOrders.Count(o => o.Status == "Delivered");
 
     private List<OnlineOrderDto> FilteredOrders => activeTab switch
     {
-        "Ready" => DeliveryOrders.Where(o => o.Status is "Paid" or "Ready").ToList(),
+        "Ready" => DeliveryOrders.Where(o => o.Status == "Ready").ToList(),
         "OutForDelivery" => DeliveryOrders.Where(o => o.Status == "OutForDelivery").ToList(),
         "Delivered" => DeliveryOrders.Where(o => o.Status == "Delivered").ToList(),
-        _ => DeliveryOrders.Where(o => o.Status is "Paid" or "Ready" or "OutForDelivery").ToList()
+        _ => DeliveryOrders.Where(o => o.Status is "Ready" or "OutForDelivery").ToList()
     };
 
-    protected override async Task OnInitializedAsync() => await LoadOrdersAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOrdersAsync();
+        _ = PollReadyOrdersAsync(pollCts.Token);
+    }
+
+    private async Task PollReadyOrdersAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+                await InvokeAsync(LoadOrdersAsync);
+        }
+        catch (OperationCanceledException) { }
+    }
 
     private async Task LoadOrdersAsync()
     {
@@ -217,13 +238,31 @@
         var res = await Api.GetOrdersAsync();
         isLoading = false;
         if (res.Ok && res.Data is not null)
+        {
+            var readyOrders = res.Data.Where(o => o.Status == "Ready").ToList();
+            var incoming = readyOrders.Where(o => !knownReadyIds.Contains(o.Id)).ToList();
+            if (firstLoadComplete && incoming.Count > 0)
+                Pos.ShowToast($"فيه {incoming.Count} طلب جديد جاهز للتوصيل", "success");
+            foreach (var order in readyOrders) knownReadyIds.Add(order.Id);
             allOrders = res.Data;
+            firstLoadComplete = true;
+        }
         else
             loadError = res.Problem?.Title ?? "تعذر تحميل طلبات التوصيل";
     }
 
+    public void Dispose()
+    {
+        pollCts.Cancel();
+        pollCts.Dispose();
+    }
+
     private async Task UpdateStatusAsync(Guid id, string nextStatus)
     {
+        var order = allOrders.FirstOrDefault(o => o.Id == id);
+        var actionText = nextStatus == "Delivered" ? "تأكيد تسليم الطلب" : "استلام الطلب والخروج للتوصيل";
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"{actionText} رقم {order?.Code ?? id.ToString()}؟");
+        if (!confirmed) return;
         busyOrderId = id;
         var res = await Api.UpdateOrderStatusAsync(id, nextStatus);
         busyOrderId = null;

@@ -149,11 +149,17 @@
     else if (store is not null)
     {
         <div class="rf-hero-apple">
-            <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
+            @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
+            {
+                <img src="@Pos.Branding.LogoUrl" alt="شعار المحل" style="width:112px;height:76px;object-fit:contain" />
+            }
+            else
+            {
+                <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
+            }
             <h2 style="margin:0;font-size:20px;font-weight:800;letter-spacing:-0.01em">@(store.StoreName)</h2>
             <p style="margin:0;font-size:13px;color:var(--rf-ink-2)">كل احتياجات بيتك طازجة · توصيل سريع لباب البيت أو استلام من الفرع</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-                <button type="button" class="rf-chip active" @onclick="AddDemoSampleCart">سلة ديمو سريعة</button>
                 <a href="offers" class="rf-chip" style="text-decoration:none">العروض اليومية</a>
                 <a href="login" class="rf-chip" style="text-decoration:none">Log In</a>
             </div>
@@ -206,6 +212,10 @@
                     <div style="font-size:14px;font-weight:600;min-height:40px;line-height:1.35">@item.NameAr</div>
                     @if (item.IsWeighed)
                     {
+                        <div style="font-size:11px;color:var(--rf-ink-2)">سعر الكيلو: @MoneyHelper.FormatEgp(item.Prices.RetailPiasters)</div>
+                    }
+                    @if (item.IsWeighed)
+                    {
                         <button type="button" class="rf-chip" style="width:100%;justify-content:center;font-size:11px" @onclick="() => OpenWeightCalc(item)">
                             احسب ربع / تلت / مبلغ
                         </button>
@@ -216,7 +226,7 @@
                         {
                             <div class="rf-qty-control">
                                 <button class="rf-qty-btn" @onclick="() => DecFromCart(item.Id)" aria-label="نقص">−</button>
-                                <span class="rf-qty-val num">@qty</span>
+                                <span class="rf-qty-val num">@FormatStoreQuantity(item, qty)</span>
                                 <button class="rf-qty-btn" style="background:var(--rf-accent);color:#0E101A;border:0" @onclick="() => AddToCart(item.Id)" aria-label="زيادة">+</button>
                             </div>
                         }
@@ -249,7 +259,7 @@
         <button type="button" class="rf-btn rf-btn-primary" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,0.35);" @onclick="() => showCart = true">
             <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
                 <RafeaIcon Name="cart" CssClass="rf-icon-sm" />
-                <span>عرض السلة (@HeaderCartCount)</span>
+                <span>عرض السلة (@HeaderCartCount صنف)</span>
             </span>
             <span class="num" style="font-weight:800;">@MoneyHelper.FormatEgp(SubTotalPiasters)</span>
         </button>
@@ -282,14 +292,14 @@
                         <div class="rf-list-row" style="min-height:56px">
                             <div style="flex:1;min-width:0">
                                 <div style="font-weight:600;font-size:14px">@line.Item.NameAr</div>
-                                <div class="num" style="font-size:12px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(line.Item.Prices.RetailPiasters)</div>
+                                <div class="num" style="font-size:12px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(line.Item.Prices.RetailPiasters) @(line.Item.IsWeighed ? "للكيلو" : "للوحدة")</div>
                             </div>
                             <div class="rf-qty-control">
                                 <button class="rf-qty-btn" @onclick="() => DecFromCart(line.Item.Id)">−</button>
-                                <span class="rf-qty-val num">@line.Qty</span>
+                                <span class="rf-qty-val num">@FormatStoreQuantity(line.Item, line.Qty)</span>
                                 <button class="rf-qty-btn" style="background:var(--rf-accent);color:#0E101A;border:0" @onclick="() => AddToCart(line.Item.Id)">+</button>
                             </div>
-                            <div class="num" style="min-width:72px;text-align:end;font-weight:700">@MoneyHelper.FormatEgp(line.Item.Prices.RetailPiasters * line.Qty)</div>
+                            <div class="num" style="min-width:72px;text-align:end;font-weight:700">@MoneyHelper.FormatEgp((long)Math.Round(line.Item.Prices.RetailPiasters * line.Qty, MidpointRounding.AwayFromZero))</div>
                         </div>
                     }
 
@@ -355,9 +365,11 @@
             <div class="rf-sheet-body" style="gap:10px">
                 <div class="rf-badge info" style="justify-content:center">سعر الكيلو: <bdi class="num">@MoneyHelper.FormatEgp(weightItem.Prices.RetailPiasters)</bdi></div>
                 <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(125)">ثمن كيلو (125جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.125m))</button>
                     <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(250)">ربع كيلو (250جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.25m))</button>
                     <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(333)">تلت كيلو (333جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.333m))</button>
                     <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(500)">نص كيلو (500جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.50m))</button>
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(750)">ثلاثة أرباع (750جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.75m))</button>
                     <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(1000)">كيلو (1000جم) · @MoneyHelper.FormatEgp(weightItem.Prices.RetailPiasters)</button>
                 </div>
                 <div class="rf-field">
@@ -411,11 +423,9 @@
 
     private void AddWeightItemToCart()
     {
-        if (weightItem is null) return;
-        cart[weightItem.Id] = cart.GetValueOrDefault(weightItem.Id) + 1;
-        notes = string.IsNullOrWhiteSpace(notes)
-            ? $"{weightItem.NameAr}: {weightGrams} جم"
-            : $"{notes} | {weightItem.NameAr}: {weightGrams} جم";
+        if (weightItem is null || weightGrams <= 0) return;
+        var quantityKg = weightGrams / 1000m;
+        cart[weightItem.Id] = cart.GetValueOrDefault(weightItem.Id) + quantityKg;
         Pos.ShowToast($"تمت إضافة {weightItem.NameAr} ({weightGrams} جم) للسلة", "success");
         weightItem = null;
     }
@@ -430,7 +440,7 @@
     private string? proofError;
     private string search = "";
     private Guid? selectedCategoryId;
-    private readonly Dictionary<Guid, int> cart = new();
+    private readonly Dictionary<Guid, decimal> cart = new();
 
     private string customerName = "";
     private string customerPhone = "";
@@ -444,8 +454,8 @@
     private string? proofFileName;
     private string? proofPreviewDataUrl;
 
-    private int HeaderCartCount => cart.Values.Sum();
-    private long SubTotalPiasters => CartLines().Sum(l => l.Item.Prices.RetailPiasters * l.Qty);
+    private int HeaderCartCount => cart.Count;
+    private long SubTotalPiasters => (long)Math.Round(CartLines().Sum(l => l.Item.Prices.RetailPiasters * l.Qty), MidpointRounding.AwayFromZero);
     private long DeliveryFee => fulfilment == "Delivery" ? (store?.Zones.FirstOrDefault()?.FeePiasters ?? 2000) : 0;
     private long TotalPiasters => SubTotalPiasters + DeliveryFee;
 
@@ -495,16 +505,24 @@
 
     private void AddToCart(Guid itemId)
     {
-        cart[itemId] = cart.GetValueOrDefault(itemId) + 1;
+        var item = store?.Items.FirstOrDefault(i => i.Id == itemId);
+        var step = item?.IsWeighed == true ? 0.25m : 1m;
+        cart[itemId] = cart.GetValueOrDefault(itemId) + step;
     }
 
     private void DecFromCart(Guid itemId)
     {
         if (!cart.TryGetValue(itemId, out var q)) return;
-        if (q <= 1) cart.Remove(itemId); else cart[itemId] = q - 1;
+        var item = store?.Items.FirstOrDefault(i => i.Id == itemId);
+        var step = item?.IsWeighed == true ? 0.25m : 1m;
+        if (q <= step) cart.Remove(itemId); else cart[itemId] = q - step;
     }
 
-    private IEnumerable<(ItemDto Item, int Qty)> CartLines()
+    private static string FormatStoreQuantity(ItemDto item, decimal quantity) => item.IsWeighed
+        ? $"{(int)Math.Round(quantity * 1000m, MidpointRounding.AwayFromZero)} جم"
+        : quantity.ToString("0.###");
+
+    private IEnumerable<(ItemDto Item, decimal Qty)> CartLines()
     {
         if (store is null) yield break;
         foreach (var kv in cart)
@@ -512,14 +530,6 @@
             var item = store.Items.FirstOrDefault(i => i.Id == kv.Key);
             if (item is not null) yield return (item, kv.Value);
         }
-    }
-
-    private void AddDemoSampleCart()
-    {
-        if (store is null) return;
-        foreach (var item in store.Items.Take(3))
-            cart[item.Id] = cart.GetValueOrDefault(item.Id) + 1;
-        showCart = true;
     }
 
     private async Task PlaceOrderAsync()

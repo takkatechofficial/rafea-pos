@@ -484,13 +484,14 @@ public static class SeedDataLoader
         Perm.Reports, Perm.Audit, Perm.Customers,
         Perm.ShiftOpen, Perm.ShiftOpenShort, Perm.ShiftClose, Perm.ShiftCloseOther,
         Perm.ShiftViewOwn, Perm.ShiftViewAll, Perm.ShiftFloat,
-        Perm.Orders
+        Perm.Orders, Perm.OrdersVerify
     };
 
     private static string[] GetCashierPermKeys() => new[]
     {
         Perm.SalesCreate, Perm.SalesDiscount, Perm.ItemsView,
-        Perm.ShiftOpen, Perm.ShiftViewOwn
+        Perm.ShiftOpen, Perm.ShiftViewOwn,
+        Perm.Orders, Perm.OrdersVerify
     };
 
     private static void SeedAuthAndFloat(RafeaDbContext db, Guid tenantId, Guid branchId, bool includeDemoUsers)
