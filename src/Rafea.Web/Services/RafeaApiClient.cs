@@ -220,8 +220,8 @@ public sealed class RafeaApiClient
     public async Task<ApiCallResult<OnlineOrderDto>> TrackOrderAsync(string token)
         => await GetAsync<OnlineOrderDto>($"api/v1/public/orders/track/{Uri.EscapeDataString(token)}");
 
-    public async Task<ApiCallResult<OnlineOrderDto>> TrackOrderByCodeAsync(string orderCode, string phoneLast4)
-        => await SendAsync<OnlineOrderDto>(HttpMethod.Post, "api/v1/public/orders/track", new TrackOrderByCodeRequest(orderCode, phoneLast4));
+    public async Task<ApiCallResult<OnlineOrderDto>> TrackOrderByCodeAsync(string orderCode, string phoneLast4, DateOnly? orderDate = null)
+        => await SendAsync<OnlineOrderDto>(HttpMethod.Post, "api/v1/public/orders/track", new TrackOrderByCodeRequest(orderCode, phoneLast4, orderDate));
 
     private sealed record UploadProofApiResponse(string Status, DateTimeOffset UploadedAt, int ReviewEtaHours, OnlineOrderDto? Order);
 

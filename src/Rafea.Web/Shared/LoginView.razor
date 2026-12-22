@@ -11,14 +11,7 @@
     </div>
 
     <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:16px">
-        @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
-        {
-            <img src="@Pos.Branding.LogoUrl" alt="شعار المحل" style="width:112px;height:76px;object-fit:contain" />
-        }
-        else
-        {
-            <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
-        }
+        <RafeaBrand CssClass="rf-login-brand" />
         <h1 style="font-size:22px;font-weight:700;margin:0">@(Pos.Branding?.StoreName ?? "سوبر ماركت الرافع")</h1>
         <div style="font-size:13px;color:var(--rf-ink-2)">نظام كاشير ومخزون ومبيعات</div>
     </div>
@@ -35,15 +28,8 @@
     </a>
 
     <div class="rf-card" style="margin-top:4px">
-        <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:12px;color:var(--rf-ink-1)">
-            @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
-            {
-                <img src="@Pos.Branding.LogoUrl" alt="" style="width:58px;height:40px;object-fit:contain" />
-            }
-            else
-            {
-                <span class="rf-logo-tint rf-logo-tint-sm" aria-hidden="true"></span>
-            }
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:12px;color:var(--rf-ink-1)">
+            <RafeaBrand CssClass="rf-login-brand-small" />
             <strong style="font-size:16px;letter-spacing:.02em">Log in</strong>
         </div>
 

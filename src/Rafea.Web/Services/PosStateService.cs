@@ -48,6 +48,8 @@ public sealed class PosStateService
     public long InvoiceDiscountPiasters { get; set; }
     public int HeldCount { get; private set; }
     public bool IsOffline { get; private set; }
+    public bool IsCatalogRefreshing { get; private set; }
+    public string? CatalogLoadMessage { get; private set; }
     public int PendingOutboxCount { get; private set; }
     public int RejectedOutboxCount { get; private set; }
     public List<OutboxEntryView> OutboxEntries { get; private set; } = new();
@@ -132,42 +134,107 @@ public sealed class PosStateService
 
         await RefreshBrandingAsync();
 
-        // Load catalog sync (fallback to IndexedDB cache when offline)
-        var syncRes = await _api.SyncCatalogAsync();
-        if (syncRes.Ok && syncRes.Data is not null)
-        {
-            IsOffline = false;
-            PriceLists = syncRes.Data.PriceLists;
-            CachedCatalog = syncRes.Data.Items;
-            ActivePriceList ??= PriceLists.FirstOrDefault(p => p.IsDefault) ?? PriceLists.FirstOrDefault();
-
-            if (storage is not null)
-            {
-                await storage.InvokeVoidAsync("saveKv", "catalog_cache", JsonSerializer.Serialize(syncRes.Data, JsonOpts));
-            }
-        }
-        else if (syncRes.IsNetworkError)
-        {
-            IsOffline = true;
-            if (storage is not null)
-            {
-                var cached = await storage.InvokeAsync<string?>("loadKv", "catalog_cache");
-                if (!string.IsNullOrWhiteSpace(cached))
-                {
-                    var dto = JsonSerializer.Deserialize<CatalogSyncDto>(cached, JsonOpts);
-                    if (dto is not null)
-                    {
-                        PriceLists = dto.PriceLists;
-                        CachedCatalog = dto.Items;
-                        ActivePriceList ??= PriceLists.FirstOrDefault(p => p.IsDefault) ?? PriceLists.FirstOrDefault();
-                    }
-                }
-            }
-        }
+        // Load the last good catalog BEFORE the network request. This keeps the
+        // cashier usable when the API returns 401/403/5xx as well as when offline.
+        await LoadCatalogCacheAsync(storage);
+        await RefreshCatalogAsync(storage);
 
         await RefreshShiftAsync();
         await RefreshHeldCountAsync();
         Notify();
+    }
+
+    private async Task LoadCatalogCacheAsync(IJSObjectReference? storage)
+    {
+        if (storage is null) return;
+        try
+        {
+            var cached = await storage.InvokeAsync<string?>("loadKv", "catalog_cache");
+            if (string.IsNullOrWhiteSpace(cached)) return;
+
+            var dto = JsonSerializer.Deserialize<CatalogSyncDto>(cached, JsonOpts);
+            if (dto is null) return;
+
+            PriceLists = dto.PriceLists ?? new List<PriceListDto>();
+            CachedCatalog = dto.Items ?? new List<ItemDto>();
+            ActivePriceList ??= PriceLists.FirstOrDefault(p => p.IsDefault) ?? PriceLists.FirstOrDefault();
+        }
+        catch
+        {
+            // A corrupt or unavailable local cache must not stop the application boot.
+        }
+    }
+
+    public async Task RefreshCatalogAsync()
+    {
+        var storage = await GetStorageAsync();
+        await RefreshCatalogAsync(storage);
+    }
+
+    private async Task RefreshCatalogAsync(IJSObjectReference? storage)
+    {
+        if (IsCatalogRefreshing) return;
+        IsCatalogRefreshing = true;
+        CatalogLoadMessage = null;
+        Notify();
+
+        try
+        {
+            var syncRes = await _api.SyncCatalogAsync();
+            if (syncRes.Ok && syncRes.Data is not null)
+            {
+                IsOffline = false;
+                PriceLists = syncRes.Data.PriceLists ?? new List<PriceListDto>();
+                CachedCatalog = syncRes.Data.Items ?? new List<ItemDto>();
+                ActivePriceList = PriceLists.FirstOrDefault(p => p.Id == ActivePriceList?.Id)
+                    ?? PriceLists.FirstOrDefault(p => p.IsDefault)
+                    ?? PriceLists.FirstOrDefault();
+
+                if (storage is not null)
+                {
+                    try
+                    {
+                        await storage.InvokeVoidAsync("saveKv", "catalog_cache", JsonSerializer.Serialize(syncRes.Data, JsonOpts));
+                    }
+                    catch
+                    {
+                        CatalogLoadMessage = "تم تحميل الأصناف، لكن تعذر حفظ نسخة أوفلاين على هذا الجهاز.";
+                    }
+                }
+            }
+            else
+            {
+                IsOffline = syncRes.IsNetworkError;
+                if (CachedCatalog.Count == 0)
+                    await LoadCatalogCacheAsync(storage);
+
+                var problem = syncRes.Problem;
+                if (CachedCatalog.Count > 0)
+                {
+                    CatalogLoadMessage = syncRes.IsNetworkError
+                        ? "الاتصال مقطوع — بنعرض آخر نسخة محفوظة من الأصناف."
+                        : $"تعذر تحديث الأصناف من السيرفر ({problem?.Status ?? 0}) — بنعرض آخر نسخة محفوظة. {problem?.Title}";
+                }
+                else
+                {
+                    CatalogLoadMessage = problem?.Title ?? "لم يتم تحميل الأصناف. راجع الاتصال وصلاحيات الحساب ثم اضغط إعادة المحاولة.";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            IsOffline = true;
+            if (CachedCatalog.Count == 0)
+                await LoadCatalogCacheAsync(storage);
+            CatalogLoadMessage = CachedCatalog.Count > 0
+                ? "تعذر الاتصال — بنعرض آخر نسخة محفوظة من الأصناف."
+                : $"تعذر تحميل الأصناف: {ex.Message}";
+        }
+        finally
+        {
+            IsCatalogRefreshing = false;
+            Notify();
+        }
     }
 
     public async Task RefreshBrandingAsync()

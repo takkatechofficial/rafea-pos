@@ -162,38 +162,47 @@ public sealed class ReturnAndInventoryService : IReturnService, IInventoryServic
     // ==================== INVENTORY & FEFO ====================
     public async Task<List<StockLevelDto>> GetStockLevelsAsync(string? filter = null, CancellationToken ct = default)
     {
-        var levels = await _db.StockLevels
+        // Load active catalog items first, then left-join the selected branch stock
+        // in memory. Older items may not have a StockLevel row yet; they must still
+        // appear as zero so a manager can initialize their balance from this page.
+        var items = await _db.Items
             .AsNoTracking()
-            .Include(s => s.Item!)
-                .ThenInclude(i => i.Prices)
-            .Where(s => s.BranchId == _tenant.BranchId)
+            .Include(i => i.Prices)
+            .Where(i => i.IsActive)
+            .OrderBy(i => i.NameAr)
             .ToListAsync(ct);
 
+        var itemIds = items.Select(i => i.Id).ToList();
+        var stockByItem = await _db.StockLevels
+            .AsNoTracking()
+            .Where(s => s.BranchId == _tenant.BranchId && itemIds.Contains(s.ItemId))
+            .ToDictionaryAsync(s => s.ItemId, ct);
+
         var retailId = Domain.Common.RafeaConstants.RetailPriceListId;
-        var mapped = levels
-            .Where(s => s.Item is not null)
-            .Select(s =>
-            {
-                var item = s.Item!;
-                var retail = item.Prices.FirstOrDefault(p => p.PriceListId == retailId)?.PricePiasters ?? 0;
-                return new StockLevelDto(
-                    item.Id,
-                    item.NameAr,
-                    item.BaseUnit,
-                    s.Quantity,
-                    s.ReservedQuantity,
-                    item.ReorderLevel,
-                    (long)Math.Round(s.Quantity * s.AvgCostPiasters, MidpointRounding.AwayFromZero),
-                    (long)Math.Round(s.Quantity * retail, MidpointRounding.AwayFromZero),
-                    s.Quantity <= item.ReorderLevel);
-            })
-            .OrderBy(x => x.Quantity)
-            .ToList();
+        var mapped = items.Select(item =>
+        {
+            stockByItem.TryGetValue(item.Id, out var stock);
+            var quantity = stock?.Quantity ?? 0m;
+            var reserved = stock?.ReservedQuantity ?? 0m;
+            var avgCost = stock?.AvgCostPiasters ?? item.LastCostPiasters;
+            var retail = item.Prices.FirstOrDefault(p => p.PriceListId == retailId)?.PricePiasters ?? 0;
+
+            return new StockLevelDto(
+                item.Id,
+                item.NameAr,
+                item.BaseUnit,
+                quantity,
+                reserved,
+                item.ReorderLevel,
+                (long)Math.Round(quantity * avgCost, MidpointRounding.AwayFromZero),
+                (long)Math.Round(quantity * retail, MidpointRounding.AwayFromZero),
+                quantity <= item.ReorderLevel);
+        }).ToList();
 
         if (string.Equals(filter, "low", StringComparison.OrdinalIgnoreCase))
             mapped = mapped.Where(x => x.IsLowStock).ToList();
 
-        return mapped;
+        return mapped.OrderBy(x => x.Quantity).ThenBy(x => x.ItemNameAr).ToList();
     }
 
     public async Task<List<StockMovementDto>> GetMovementsAsync(Guid? itemId = null, int take = 100, CancellationToken ct = default)
@@ -236,11 +245,34 @@ public sealed class ReturnAndInventoryService : IReturnService, IInventoryServic
 
     public async Task<AppResult<bool>> AdjustStockAsync(AdjustStockRequest req, CancellationToken ct = default)
     {
+        if (req.ItemId == Guid.Empty)
+            return AppResult<bool>.Fail("STOCK_ITEM_REQUIRED", "اختَر الصنف أولًا", 400);
+        if (req.Delta <= 0 || req.Delta > 1_000_000m)
+            return AppResult<bool>.Fail("STOCK_DELTA_INVALID", "كمية الإضافة لازم تكون أكبر من صفر وأقل من مليون", 400);
+        if (string.IsNullOrWhiteSpace(req.Reason))
+            return AppResult<bool>.Fail("STOCK_REASON_REQUIRED", "سبب إضافة المخزون مطلوب", 400);
+
         await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+
+        var item = await _db.Items.FirstOrDefaultAsync(i => i.Id == req.ItemId && i.IsActive, ct);
+        if (item is null)
+            return AppResult<bool>.Fail("ITEM_NOT_FOUND", "الصنف غير موجود أو غير نشط في هذا المحل", 404);
 
         var stock = await _db.StockLevels.FirstOrDefaultAsync(s => s.BranchId == _tenant.BranchId && s.ItemId == req.ItemId, ct);
         if (stock is null)
-            return AppResult<bool>.Fail("STOCK_NOT_FOUND", "رصيد الصنف غير موجود", 404);
+        {
+            // Backfill a missing branch balance instead of forcing the manager to
+            // recreate the item. SaveChanges assigns TenantId through the DbContext.
+            stock = new StockLevel
+            {
+                BranchId = _tenant.BranchId,
+                ItemId = req.ItemId,
+                Quantity = 0m,
+                ReservedQuantity = 0m,
+                AvgCostPiasters = item.LastCostPiasters
+            };
+            _db.StockLevels.Add(stock);
+        }
 
         var before = stock.Quantity;
         stock.Quantity += req.Delta;
@@ -253,8 +285,8 @@ public sealed class ReturnAndInventoryService : IReturnService, IInventoryServic
             QuantityBefore = before,
             QuantityAfter = stock.Quantity,
             UnitCostPiasters = stock.AvgCostPiasters,
-            ReferenceType = "Adjustment",
-            Note = $"{req.Reason}: {req.Note}",
+            ReferenceType = "Restock",
+            Note = $"{req.Reason.Trim()}: {req.Note?.Trim()}".Trim(),
             UserId = _tenant.UserId
         });
 

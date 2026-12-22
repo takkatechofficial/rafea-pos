@@ -108,7 +108,27 @@
             }
         </div>
 
-        <!-- Category Tabs + 3-Column Product Grid (Fix #1) -->
+        @if (!string.IsNullOrWhiteSpace(Pos.CatalogLoadMessage))
+        {
+            <div class="rf-catalog-load-alert @(Pos.CachedCatalog.Count > 0 ? "is-stale" : "is-error")" role="status">
+                <div style="min-width:0;flex:1">
+                    <strong>@(Pos.CachedCatalog.Count > 0 ? "تنبيه تحديث الأصناف" : "تعذر تحميل الأصناف")</strong>
+                    <div>@Pos.CatalogLoadMessage</div>
+                </div>
+                <button type="button" class="rf-btn-secondary" style="min-height:38px;white-space:nowrap" disabled="@Pos.IsCatalogRefreshing" @onclick="Pos.RefreshCatalogAsync">
+                    @(Pos.IsCatalogRefreshing ? "جاري التحديث…" : "إعادة التحميل")
+                </button>
+            </div>
+        }
+
+        <div class="rf-pos-catalog-status">
+            <span>الأصناف المحمّلة: <bdi class="num">@Pos.CachedCatalog.Count</bdi></span>
+            <button type="button" class="rf-link-btn" disabled="@Pos.IsCatalogRefreshing" @onclick="Pos.RefreshCatalogAsync">
+                @(Pos.IsCatalogRefreshing ? "جاري التحديث…" : "تحديث الأصناف")
+            </button>
+        </div>
+
+        <!-- Category Tabs + 3-Column Product Grid -->
         <div class="rf-chips-row" style="padding:6px 12px;background:var(--rf-surface);border-bottom:1px solid var(--rf-line)">
             <button class="rf-chip @(gridTab == "all" ? "active" : "")" @onclick='() => gridTab = "all"'>الأكثر مبيعًا</button>
             <button class="rf-chip @(gridTab == "fav" ? "active" : "")" @onclick='() => gridTab = "fav"'>المفضلة</button>
@@ -120,6 +140,42 @@
         </div>
 
         <div class="rf-pos-grid-wrap @(Pos.Cart.Count >= 3 ? "tiny" : Pos.Cart.Count >= 1 ? "compact" : "")">
+            @if (Pos.IsCatalogRefreshing && Pos.CachedCatalog.Count == 0)
+            {
+                <div class="rf-empty rf-pos-catalog-empty" role="status">
+                    <div class="rf-spinner" aria-hidden="true"></div>
+                    <div class="rf-empty-title">جاري تحميل أصناف الكاشير</div>
+                    <div class="rf-empty-desc">بنجيب قائمة الأصناف والأسعار والباركود.</div>
+                </div>
+            }
+            else if (Pos.CachedCatalog.Count == 0)
+            {
+                <div class="rf-empty rf-pos-catalog-empty" role="alert">
+                    <RafeaIcon Name="package" CssClass="rf-icon-lg" />
+                    <div class="rf-empty-title">قائمة الأصناف غير متاحة</div>
+                    <div class="rf-empty-desc">@(!string.IsNullOrWhiteSpace(Pos.CatalogLoadMessage) ? Pos.CatalogLoadMessage : "لم تصل أصناف من السيرفر أو من النسخة المحفوظة على الجهاز.")</div>
+                    <button type="button" class="rf-btn-primary" disabled="@Pos.IsCatalogRefreshing" @onclick="Pos.RefreshCatalogAsync">إعادة تحميل الأصناف</button>
+                    @if (IsOwnerOrManager)
+                    {
+                        <a class="rf-btn-secondary" href="items" style="text-decoration:none">فتح إدارة الأصناف</a>
+                    }
+                    else
+                    {
+                        <div class="rf-empty-desc">لو استمرت المشكلة، اطلب من المدير مراجعة صلاحية عرض الأصناف items.view ثم سجّل الدخول من جديد.</div>
+                    }
+                </div>
+            }
+            else if (!GridItems.Any())
+            {
+                <div class="rf-empty rf-pos-catalog-empty">
+                    <RafeaIcon Name="search" CssClass="rf-icon-lg" />
+                    <div class="rf-empty-title">مفيش أصناف في الاختيار ده</div>
+                    <div class="rf-empty-desc">جرّب «الأكثر مبيعًا» أو «الكل»، أو امسح البحث.</div>
+                    <button type="button" class="rf-btn-secondary" @onclick='() => { gridTab = "all"; searchText = string.Empty; RefreshFavorites(); }'>عرض كل الأصناف</button>
+                </div>
+            }
+            else
+            {
             <div class="rf-pos-grid">
                 @foreach (var item in GridItems)
                 {
@@ -155,6 +211,7 @@
                     </button>
                 }
             </div>
+            }
         </div>
 
         <!-- Cart Lines Area -->

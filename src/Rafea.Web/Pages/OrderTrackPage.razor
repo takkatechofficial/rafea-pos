@@ -18,8 +18,13 @@
 <div class="rf-page-pad">
     <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
         <div class="rf-field">
-            <label class="rf-label">رقم الطلب</label>
-            <input class="rf-input num" style="text-align:right" @bind="orderCode" placeholder="مثال: ر12345678" />
+            <label class="rf-label">رقم الأوردر (3 أرقام)</label>
+            <input class="rf-input num" style="text-align:right" inputmode="numeric" @bind="orderCode" placeholder="مثال: 003" />
+        </div>
+        <div class="rf-field">
+            <label class="rf-label">تاريخ الأوردر</label>
+            <input class="rf-input num" type="date" @bind="orderDate" />
+            <span class="rf-cart-meta">رقم الأوردر بيتجدد كل يوم، اختار يوم إنشاء الطلب.</span>
         </div>
         <div class="rf-field">
             <label class="rf-label">آخر 4 أرقام من الموبايل</label>
@@ -39,7 +44,7 @@
         <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
             <div style="display:flex;justify-content:space-between;align-items:center">
                 <div>
-                    <div class="rf-label">طلب</div>
+                    <div class="rf-label">الأوردر</div>
                     <div style="font-size:24px;font-weight:700" class="num">@order.Code</div>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
@@ -102,6 +107,7 @@
 @code {
     private string orderCode = "";
     private string phoneLast4 = "";
+    private DateTime orderDate = DateTime.Today;
     private OnlineOrderDto? order;
     private string? errorMsg;
     private bool isLoading;
@@ -117,6 +123,9 @@
             var parts = kv.Split('=', 2);
             if (parts.Length == 2 && parts[0].Equals("code", StringComparison.OrdinalIgnoreCase))
                 orderCode = Uri.UnescapeDataString(parts[1]);
+            else if (parts.Length == 2 && parts[0].Equals("date", StringComparison.OrdinalIgnoreCase)
+                && DateTime.TryParse(Uri.UnescapeDataString(parts[1]), out var parsedDate))
+                orderDate = parsedDate.Date;
         }
 
         cts = new CancellationTokenSource();
@@ -142,11 +151,11 @@
         errorMsg = null;
         if (string.IsNullOrWhiteSpace(orderCode) || phoneLast4.Length != 4)
         {
-            errorMsg = "اكتب رقم الطلب وآخر 4 أرقام من الموبايل";
+            errorMsg = "اكتب رقم الأوردر وآخر 4 أرقام من الموبايل";
             return;
         }
         isLoading = true;
-        var res = await Api.TrackOrderByCodeAsync(orderCode, phoneLast4);
+        var res = await Api.TrackOrderByCodeAsync(orderCode, phoneLast4, DateOnly.FromDateTime(orderDate));
         isLoading = false;
         if (res.Ok && res.Data is not null)
         {

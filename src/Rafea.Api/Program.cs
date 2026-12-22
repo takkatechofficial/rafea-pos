@@ -980,7 +980,7 @@ v1.MapGet("/public/orders/track/{token}", async (string token, IOnlineOrderServi
 
 v1.MapPost("/public/orders/track", async (TrackOrderByCodeRequest req, IOnlineOrderService online, HttpContext ctx, CancellationToken ct) =>
 {
-    var ord = await online.TrackOrderByCodeAsync(req.OrderCode, req.PhoneLast4, ct);
+    var ord = await online.TrackOrderByCodeAsync(req.OrderCode, req.PhoneLast4, req.OrderDate, ct);
     return ord is null
         ? ToProblem(new AppError("ORDER_NOT_FOUND", "مفيش طلب بالبيانات دي", 404), ctx)
         : Results.Ok(ord);

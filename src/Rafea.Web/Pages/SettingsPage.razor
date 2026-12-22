@@ -64,29 +64,30 @@
         @if (activeGroup == "brand")
         {
             <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
-                <div style="font-weight:700;font-size:15px">معاينة حيّة لهيدر المحل</div>
-                <div style="padding:12px 14px;border-radius:12px;background:@GetDraft("brand.primary");color:#0E101A;display:flex;align-items:center;gap:10px">
-                    @if (!string.IsNullOrWhiteSpace(GetDraft("brand.logo")))
-                    {
-                        <img src="@GetDraft("brand.logo")" alt="اللوجو" style="width:36px;height:36px;border-radius:8px;object-fit:cover;background:#fff" />
-                    }
-                    else
-                    {
-                        <div style="width:36px;height:36px;border-radius:8px;background:#0E101A;color:@GetDraft("brand.primary");display:grid;place-items:center;font-weight:700">ر</div>
-                    }
-                    <div style="font-weight:700;font-size:16px">@GetDraft("store.name")</div>
+                <div style="font-weight:700;font-size:15px">معاينة شعار رافع</div>
+                <div style="padding:16px;border-radius:12px;background:var(--rf-surface);border:1px solid var(--rf-line);display:flex;align-items:center;justify-content:center">
+                    <RafeaBrand CssClass="rf-settings-brand-preview" />
                 </div>
+                <div class="rf-empty-desc">كلمة «رافع» فقط تتغير للون الهوية. كلمة RAFEA تظل بلون النص: داكن في الوضع النهاري وأبيض في الوضع الليلي.</div>
 
-                <label class="rf-btn-secondary rf-btn-full" style="cursor:pointer;justify-content:center">
-                    <InputFile OnChange="UploadLogoAsync" accept="image/png,image/jpeg,image/webp" style="display:none" />
-                    <RafeaIcon Name="upload" CssClass="rf-icon-sm" />
-                    <span>@(isUploadingLogo ? "جاري رفع اللوجو..." : "رفع شعار المحل (أقصى 500 كيلوبايت)")</span>
-                </label>
+            </div>
+        }
+
+        @if (activeGroup == "web")
+        {
+            <div class="rf-card" style="margin-bottom:12px;display:flex;flex-direction:column;gap:8px">
+                <strong>قوالب واجهة المتجر</strong>
+                <div class="rf-empty-desc">اختار شكل عرض يناسب المحل، وبعد الحفظ يراه العملاء في صفحة المتجر. التغيير لا ينسخ أي متجر آخر.</div>
+                <div class="rf-store-template-previews">
+                    <button type="button" class="rf-store-template-card @(GetDraft("web.template") == "premium-grid" ? "selected" : "")" @onclick='() => SetDraft("web.template", "premium-grid")'><b>فاخرة</b><span>بانر رئيسي + أقسام + شبكة</span></button>
+                    <button type="button" class="rf-store-template-card @(GetDraft("web.template") == "compact-catalog" ? "selected" : "")" @onclick='() => SetDraft("web.template", "compact-catalog")'><b>كتالوج سريع</b><span>تركيز على المنتجات وسرعة التصفح</span></button>
+                    <button type="button" class="rf-store-template-card @(GetDraft("web.template") == "deals-first" ? "selected" : "")" @onclick='() => SetDraft("web.template", "deals-first")'><b>العروض أولًا</b><span>إبراز العروض والتخفيضات</span></button>
+                </div>
             </div>
         }
 
         <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
-            @foreach (var s in entries.Where(e => e.GroupName == activeGroup))
+            @foreach (var s in entries.Where(e => e.GroupName == activeGroup && e.Key != "brand.logo"))
             {
                 <div class="rf-field">
                     <label class="rf-label">@s.LabelAr <span style="font-size:11px;color:var(--rf-ink-3)">(@s.Key)</span></label>
@@ -96,6 +97,21 @@
                             <option value="true">مفعّل</option>
                             <option value="false">معطّل</option>
                         </select>
+                    }
+                    else if (s.Key == "web.template")
+                    {
+                        <select class="rf-input" value="@GetDraft(s.Key)" @onchange='e => SetDraft(s.Key, e.Value?.ToString() ?? "premium-grid")'>
+                            <option value="premium-grid">واجهة فاخرة — بانر كبير وشبكة منتجات</option>
+                            <option value="compact-catalog">كتالوج سريع — عرض أكثر للأصناف</option>
+                            <option value="deals-first">العروض أولًا — إبراز العروض والأقسام</option>
+                        </select>
+                    }
+                    else if (s.Key == "web.accentColor")
+                    {
+                        <div style="display:flex;gap:8px;align-items:center">
+                            <input type="color" value="@GetDraft(s.Key)" @onchange="e => SetDraft(s.Key, e.Value?.ToString() ?? s.Value)" style="width:48px;height:44px;border:0;background:transparent" />
+                            <input class="rf-input num" style="flex:1;text-align:left" dir="ltr" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? s.Value)" />
+                        </div>
                     }
                     else if (s.Key.StartsWith("brand.") && s.Key is not ("brand.logo" or "brand.theme" or "brand.font"))
                     {
@@ -141,7 +157,6 @@
     private Dictionary<string, string> draft = new();
     private bool isLoading = true;
     private bool isSaving;
-    private bool isUploadingLogo;
     private string? loadError;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
@@ -180,6 +195,13 @@
             Pos.ShowToast("لون الهوية لازم يكون بصيغة HEX مثل #9096F8", "warning");
             return;
         }
+        if (activeGroup == "web" && draft.TryGetValue("web.accentColor", out var webAccent)
+            && !string.IsNullOrWhiteSpace(webAccent)
+            && !System.Text.RegularExpressions.Regex.IsMatch(webAccent.Trim(), "^#[0-9A-Fa-f]{6}$"))
+        {
+            Pos.ShowToast("لون المتجر لازم يكون HEX صحيح مثل #0D9488", "warning");
+            return;
+        }
         isSaving = true;
         var groupUpdates = entries
             .Where(e => e.GroupName == activeGroup)
@@ -199,32 +221,6 @@
         else
         {
             Pos.ShowToast(res.Problem?.Title ?? "غير مسموح بتعديل الإعدادات", "danger");
-        }
-    }
-
-    private async Task UploadLogoAsync(InputFileChangeEventArgs e)
-    {
-        var file = e.File;
-        if (file is null) return;
-        if (file.Size > 500 * 1024)
-        {
-            Pos.ShowToast("حجم اللوجو لازم يكون أقل من 500 كيلوبايت", "danger");
-            return;
-        }
-        isUploadingLogo = true;
-        using var s = file.OpenReadStream(500 * 1024);
-        using var ms = new MemoryStream();
-        await s.CopyToAsync(ms);
-        var res = await Api.UploadLogoAsync(ms.ToArray(), file.Name, file.ContentType);
-        isUploadingLogo = false;
-        if (res.Ok && res.Data is not null)
-        {
-            SetDraft("brand.logo", res.Data.LogoUrl);
-            Pos.ShowToast("تم رفع الشعار بنجاح", "success");
-        }
-        else
-        {
-            Pos.ShowToast(res.Problem?.Title ?? "تعذر رفع الشعار", "danger");
         }
     }
 

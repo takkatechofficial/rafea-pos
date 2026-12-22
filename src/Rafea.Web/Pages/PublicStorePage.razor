@@ -27,10 +27,10 @@
 </header>
 
 <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px 0 12px">
-    <a href="offers" class="rf-chip" style="text-decoration:none">العروض والخصومات</a>
-    <a href="track" class="rf-chip" style="text-decoration:none">تتبّع طلب</a>
-    <a href="my-orders" class="rf-chip" style="text-decoration:none">مشترياتي وطلبات الأسبوع</a>
-    <a href="login" class="rf-chip" style="text-decoration:none;margin-inline-start:auto;font-weight:700">Log In</a>
+    @if (store?.ShowOffers != false) { <a href="offers" class="rf-chip" style="text-decoration:none">العروض والخصومات</a> }
+    @if (store?.ShowTrackOrder != false) { <a href="track" class="rf-chip" style="text-decoration:none">تتبّع طلب</a> }
+    <a href="my-orders" class="rf-chip" style="text-decoration:none">مشترياتي وطلباتي</a>
+    @if (store?.ShowLogin != false) { <a href="login" class="rf-chip" style="text-decoration:none;margin-inline-start:auto;font-weight:700">تسجيل الدخول</a> }
 </div>
 <div class="rf-page-pad">
     @if (isLoading)
@@ -54,7 +54,7 @@
                 <RafeaIcon Name="check" />
             </div>
             <div>
-                <div class="rf-label">رقم الطلب</div>
+                <div class="rf-label">رقم الأوردر اليومي</div>
                 <div class="rf-total-big num" dir="ltr" style="unicode-bidi:plaintext">@trackedOrder.Code</div>
             </div>
             <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap">
@@ -119,15 +119,27 @@
                     }
                 </div>
             }
-            else if (!string.IsNullOrWhiteSpace(trackedOrder.PaymentProofPath) || trackedOrder.Proofs.Count > 0)
+            else if (trackedOrder.Status == "Rejected")
             {
-                <div class="rf-badge success" style="margin:0 auto;padding:8px 14px">
-                    <RafeaIcon Name="check" CssClass="rf-icon-sm" />
-                    <span>تم استلام إثبات التحويل · هيتراجع خلال 24 ساعة</span>
+                var rejection = trackedOrder.Proofs.OrderByDescending(x => x.UploadedAt).FirstOrDefault()?.RejectionReason;
+                <div class="rf-payment-result rf-payment-result-error" role="alert">
+                    <strong>لم يتم قبول إثبات الدفع</strong>
+                    <span>@(string.IsNullOrWhiteSpace(rejection) ? "تعذر تأكيد التحويل. تواصل مع المحل مع ذكر رقم الطلب." : rejection)</span>
+                    <span>رقم الطلب: <bdi class="num">@trackedOrder.Code</bdi></span>
                 </div>
-                <a href="track?code=@Uri.EscapeDataString(trackedOrder.Code)" class="rf-btn-secondary rf-btn-full" style="text-decoration:none;justify-content:center">
-                    <span>تتبّع الطلب</span>
-                </a>
+                <a href="track" class="rf-btn-secondary rf-btn-full" style="text-decoration:none;justify-content:center">متابعة حالة الطلب</a>
+            }
+            else if (trackedOrder.Status is "PaymentUnderReview" or "Paid" or "Confirmed" or "Preparing" or "Ready" or "OutForDelivery" or "Delivered")
+            {
+                <div class="rf-payment-result rf-payment-result-success" role="status">
+                    <strong>تم إرسال صورة التحويل إلى المحل</strong>
+                    <span>@(trackedOrder.Status == "PaymentUnderReview" ? "الصورة وصلت، والطلب في انتظار مراجعة المدير أو الكاشير." : "تم تسجيل الدفع وتحديث حالة الطلب.")</span>
+                </div>
+                <a href="track" class="rf-btn-secondary rf-btn-full" style="text-decoration:none;justify-content:center">تتبّع الطلب</a>
+            }
+            else
+            {
+                <div class="rf-payment-result" role="status">حالة الطلب الحالية: @StatusAr(trackedOrder.Status)</div>
             }
 
             <div class="rf-list" style="border-radius:12px;text-align:start">
@@ -148,20 +160,14 @@
     }
     else if (store is not null)
     {
-        <div class="rf-hero-apple">
-            @if (!string.IsNullOrWhiteSpace(Pos.Branding?.LogoUrl))
-            {
-                <img src="@Pos.Branding.LogoUrl" alt="شعار المحل" style="width:112px;height:76px;object-fit:contain" />
-            }
-            else
-            {
-                <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
-            }
-            <h2 style="margin:0;font-size:20px;font-weight:800;letter-spacing:-0.01em">@(store.StoreName)</h2>
-            <p style="margin:0;font-size:13px;color:var(--rf-ink-2)">كل احتياجات بيتك طازجة · توصيل سريع لباب البيت أو استلام من الفرع</p>
+        <div class="rf-storefront rf-storefront-@StoreTemplateClass" style="--rf-store-accent:@store.AccentColor">
+        <div class="rf-hero-apple rf-store-hero">
+            <RafeaBrand CssClass="rf-store-brand" />
+            <h2 style="margin:0;font-size:22px;font-weight:800;letter-spacing:-0.01em">@store.HeroTitle</h2>
+            <p style="margin:0;font-size:13px;color:var(--rf-ink-2)">@store.HeroSubtitle</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-                <a href="offers" class="rf-chip" style="text-decoration:none">العروض اليومية</a>
-                <a href="login" class="rf-chip" style="text-decoration:none">Log In</a>
+                @if (store.ShowOffers) { <a href="offers" class="rf-chip" style="text-decoration:none">العروض اليومية</a> }
+                @if (store.ShowTrackOrder) { <a href="track" class="rf-chip" style="text-decoration:none">تتبّع الطلب</a> }
             </div>
             <div style="font-size:11px;color:var(--rf-ink-2)">التحويل / المحفظة: <bdi class="num" style="font-weight:700">@(store.TransferNumber)</bdi></div>
         </div>
@@ -171,15 +177,18 @@
                    @bind="search" @bind:event="oninput" />
         </div>
 
-        <div class="rf-chips-row" style="padding:0">
-            <button class="rf-chip @(selectedCategoryId == null ? "active" : "")" @onclick="() => SelectCategory(null)">الكل (@store.Items.Count)</button>
-            @foreach (var cat in store.Categories)
-            {
-                <button class="rf-chip @(selectedCategoryId == cat.Id ? "active" : "")" @onclick="() => SelectCategory(cat.Id)">
-                    @cat.NameAr
-                </button>
-            }
-        </div>
+        @if (store.ShowCategories)
+        {
+            <div class="rf-chips-row rf-store-categories" style="padding:0">
+                <button class="rf-chip @(selectedCategoryId == null ? "active" : "")" @onclick="() => SelectCategory(null)">الكل (@store.Items.Count)</button>
+                @foreach (var cat in store.Categories)
+                {
+                    <button class="rf-chip @(selectedCategoryId == cat.Id ? "active" : "")" @onclick="() => SelectCategory(cat.Id)">
+                        @cat.NameAr
+                    </button>
+                }
+            </div>
+        }
 
         @if (!FilteredItems.Any())
         {
@@ -191,7 +200,7 @@
         }
         else
         {
-        <div class="rf-grid-2">
+        <div class="rf-grid-2 rf-store-grid">
             @foreach (var item in FilteredItems.Take(60))
             {
                 var qty = cart.GetValueOrDefault(item.Id);
@@ -241,6 +250,7 @@
             }
         </div>
         }
+        </div>
     }
 
     <footer class="rf-card" style="margin-top:8px;font-size:12px;color:var(--rf-ink-2);display:flex;flex-direction:column;gap:6px">
@@ -392,6 +402,12 @@
     [Parameter] public string? TrackToken { get; set; }
 
     private PublicStoreDto? store;
+    private string StoreTemplateClass => store?.StoreTemplate switch
+    {
+        "compact-catalog" => "compact-catalog",
+        "deals-first" => "deals-first",
+        _ => "premium-grid"
+    };
     private ItemDto? weightItem;
     private int weightGrams = 250;
     private decimal weightCustomEgp;
@@ -571,12 +587,25 @@
         proofError = null;
         proofFile = e.File;
         if (proofFile is null) return;
-        if (proofFile.Size > 5 * 1024 * 1024) { proofError = "الصورة أكبر من 5 ميجابايت"; proofFile = null; return; }
-        using var ms = new MemoryStream();
-        await proofFile.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
-        proofBytes = ms.ToArray();
-        proofFileName = proofFile.Name;
-        proofPreviewDataUrl = $"data:{proofFile.ContentType};base64,{Convert.ToBase64String(proofBytes)}";
+        if (proofFile.Size <= 0 || proofFile.Size > 5 * 1024 * 1024)
+        {
+            proofError = "الصورة فارغة أو أكبر من 5 ميجابايت. اختر صورة أصغر.";
+            ClearProofFile();
+            return;
+        }
+        try
+        {
+            using var ms = new MemoryStream();
+            await proofFile.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
+            proofBytes = ms.ToArray();
+            proofFileName = proofFile.Name;
+            proofPreviewDataUrl = $"data:{proofFile.ContentType};base64,{Convert.ToBase64String(proofBytes)}";
+        }
+        catch (Exception ex)
+        {
+            proofError = $"تعذر قراءة الصورة على الجهاز: {ex.Message}";
+            ClearProofFile();
+        }
     }
 
     private void ClearProofFile()
@@ -586,20 +615,53 @@
 
     private async Task SubmitProofAsync()
     {
-        if (trackedOrder is null || proofBytes is null || proofFile is null) { proofError = "لازم ترفع صورة التحويل الأول"; return; }
+        if (trackedOrder is null || proofBytes is null || proofFile is null)
+        {
+            proofError = "لازم تختار صورة التحويل الأول";
+            Pos.ShowToast(proofError, "warning");
+            return;
+        }
+        if (isUploadingProof) return;
         isUploadingProof = true;
         proofError = null;
         var proofToken = string.IsNullOrWhiteSpace(TrackToken) ? trackedOrder.TrackingToken : TrackToken;
-        var res = await Api.UploadProofFileAsync(proofToken, proofBytes, proofFile.Name, proofFile.ContentType ?? "image/jpeg", txRef);
-        isUploadingProof = false;
-        if (res.Ok && res.Data is not null)
+        var selectedBytes = proofBytes;
+        var selectedName = proofFile.Name;
+        var selectedType = proofFile.ContentType ?? "image/jpeg";
+        try
         {
-            trackedOrder = res.Data;
-            ClearProofFile();
+            var res = await Api.UploadProofFileAsync(proofToken, selectedBytes, selectedName, selectedType, txRef);
+            if (res.Ok && res.Data is not null)
+            {
+                trackedOrder = res.Data;
+                ClearProofFile();
+                Pos.ShowToast("وصلت صورة التحويل للمحل، والطلب في انتظار المراجعة", "success");
+                return;
+            }
+
+            // A timeout can happen after the server committed the upload. Re-read the order before telling the customer it failed.
+            var refreshed = await Api.TrackOrderAsync(proofToken);
+            if (refreshed.Ok && refreshed.Data is not null
+                && (refreshed.Data.Status == "PaymentUnderReview" || refreshed.Data.Status is "Paid" or "Confirmed" or "Preparing" or "Ready" or "OutForDelivery" or "Delivered"))
+            {
+                trackedOrder = refreshed.Data;
+                ClearProofFile();
+                Pos.ShowToast("تم تأكيد وصول صورة التحويل رغم انقطاع الرد", "success");
+                return;
+            }
+
+            proofError = res.Problem?.Title ?? "لم يتم إرسال الصورة. تأكد من الإنترنت ثم اضغط إعادة الإرسال.";
+            Pos.ShowToast(proofError, "danger");
         }
-        else
+        catch (Exception ex)
         {
-            proofError = res.Problem?.Title ?? "تعذر رفع الإثبات";
+            // Preserve selected bytes so the user can retry without choosing the image again.
+            proofError = $"لم يتم تأكيد إرسال الصورة: {ex.Message}. لم نحذف الصورة؛ اضغط إعادة المحاولة.";
+            Pos.ShowToast("تعذر تأكيد إرسال إثبات الدفع", "danger");
+        }
+        finally
+        {
+            isUploadingProof = false;
         }
     }
 

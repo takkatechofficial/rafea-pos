@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -197,6 +198,15 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
         var cats = await _catalog.GetCategoriesAsync(ct);
         var items = await _catalog.GetItemsAsync(search, categoryId, page: 1, pageSize: 150, ct: ct);
         var zones = await _db.DeliveryZones.AsNoTracking().ToListAsync(ct);
+        var webSettings = await _db.StoreSettings.AsNoTracking()
+            .Where(s => s.GroupName == "web" || s.Key == "store.name" || s.Key == "store.phone" || s.Key == "pay.transferNumber")
+            .ToDictionaryAsync(s => s.Key, s => s.ValueJson, StringComparer.OrdinalIgnoreCase, ct);
+        string WebValue(string key, string fallback) => webSettings.TryGetValue(key, out var value) ? value.Trim().Trim('"') : fallback;
+        bool WebBool(string key, bool fallback) => bool.TryParse(WebValue(key, fallback.ToString()), out var value) ? value : fallback;
+        var template = WebValue("web.template", "premium-grid");
+        if (template is not ("premium-grid" or "compact-catalog" or "deals-first")) template = "premium-grid";
+        var accent = WebValue("web.accentColor", "#0D9488");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}$")) accent = "#0D9488";
 
         // Do not leak internal cost, wholesale prices, exact stock, barcodes or purchasing metadata to anonymous visitors.
         var availableItems = items.Items
@@ -218,12 +228,20 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
             .ToList();
 
         return new PublicStoreDto(
-            settings.StoreName,
-            settings.Phone,
-            settings.TransferNumber,
+            WebValue("store.name", settings.StoreName),
+            WebValue("store.phone", settings.Phone),
+            WebValue("pay.transferNumber", settings.TransferNumber),
             cats,
             zones.Select(z => new DeliveryZoneDto(z.Id, z.Name, z.FeePiasters, z.MinOrderPiasters, z.EtaText)).ToList(),
-            availableItems);
+            availableItems,
+            template,
+            WebValue("web.heroTitle", "كل احتياجات بيتك في مكان واحد"),
+            WebValue("web.heroSubtitle", "اطلب بسهولة واستلم من الفرع أو لباب البيت"),
+            accent,
+            WebBool("web.showCategories", true),
+            WebBool("web.showOffers", true),
+            WebBool("web.showTrackOrder", true),
+            WebBool("web.showLogin", true));
     }
 
     public async Task<AppResult<OnlineOrderDto>> CreatePublicOrderAsync(CreateOnlineOrderRequest req, CancellationToken ct = default)
@@ -276,10 +294,31 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
         if (items.Count != itemIds.Count)
             return AppResult<OnlineOrderDto>.Fail("ITEM_UNAVAILABLE", "أحد الأصناف غير متاح حاليًا", 409);
 
+        // Short order numbers restart every Cairo business day (001..999).
+        // The checkout transaction is Serializable so simultaneous requests cannot allocate the same sequence.
+        var orderNow = DateTimeOffset.UtcNow;
+        var cairoZone = ResolveCairoTimeZone();
+        var cairoNow = TimeZoneInfo.ConvertTime(orderNow, cairoZone);
+        var cairoDate = DateOnly.FromDateTime(cairoNow.DateTime);
+        var utcStart = CairoDateBoundaryUtc(cairoDate, cairoZone);
+        var utcEnd = CairoDateBoundaryUtc(cairoDate.AddDays(1), cairoZone);
+        var todayCodes = await _db.OnlineOrders.IgnoreQueryFilters().AsNoTracking()
+            .Where(o => o.TenantId == _tenant.TenantId && o.BranchId == _tenant.BranchId && o.CreatedAt >= utcStart && o.CreatedAt < utcEnd)
+            .Select(o => o.Code)
+            .ToListAsync(ct);
+        var highestToday = todayCodes
+            .Select(code => int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+        if (highestToday >= 999)
+            return AppResult<OnlineOrderDto>.Fail("ORDER_DAILY_LIMIT", "وصل المحل للحد الأقصى 999 طلبًا اليوم. تواصل مع الإدارة.", 409);
+        var nextOrderNumber = (highestToday + 1).ToString("D3", CultureInfo.InvariantCulture);
+
         var order = new OnlineOrder
         {
             BranchId = _tenant.BranchId,
-            Code = $"ر{RandomNumberGenerator.GetInt32(10_000_000, 100_000_000)}",
+            CreatedAt = orderNow,
+            Code = nextOrderNumber,
             CustomerName = customerName,
             Phone = phone,
             Address = req.Address?.Trim(),
@@ -339,6 +378,14 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
             Note = "تم إنشاء الطلب"
         });
         await _db.SaveChangesAsync(ct);
+        // DbContext stamps CreatedAt at persistence time. Restore the same timestamp used
+        // for the Cairo daily sequence so a checkout crossing midnight cannot be assigned
+        // to the previous day's three-digit number and stored under the next day.
+        if (order.CreatedAt != orderNow)
+        {
+            order.CreatedAt = orderNow;
+            await _db.SaveChangesAsync(ct);
+        }
         await transaction.CommitAsync(ct);
 
         return AppResult<OnlineOrderDto>.Ok(MapOrder(order));
@@ -496,24 +543,28 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
         return order is null ? null : MapPublicOrder(order);
     }
 
-    public async Task<OnlineOrderDto?> TrackOrderByCodeAsync(string orderCode, string phoneLast4, CancellationToken ct = default)
+    public async Task<OnlineOrderDto?> TrackOrderByCodeAsync(string orderCode, string phoneLast4, DateOnly? orderDate = null, CancellationToken ct = default)
     {
         var cleanCode = (orderCode ?? "").Trim();
         var cleanLast4 = new string((phoneLast4 ?? "").Where(char.IsAsciiDigit).ToArray());
         if (string.IsNullOrWhiteSpace(cleanCode) || cleanLast4.Length != 4)
             return null;
 
+        var cairoZone = ResolveCairoTimeZone();
+        var requestedDate = orderDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, cairoZone).DateTime);
+        var utcStart = CairoDateBoundaryUtc(requestedDate, cairoZone);
+        var utcEnd = CairoDateBoundaryUtc(requestedDate.AddDays(1), cairoZone);
         var order = await _db.OnlineOrders
             .AsNoTracking()
             .Include(o => o.Lines)
             .Include(o => o.PaymentProofs)
             .Include(o => o.StatusHistory)
-            .FirstOrDefaultAsync(o => o.Code == cleanCode, ct);
+            .Where(o => o.Code == cleanCode && o.Phone.Length >= 4 && o.Phone.EndsWith(cleanLast4)
+                && o.CreatedAt >= utcStart && o.CreatedAt < utcEnd)
+            .OrderByDescending(o => o.CreatedAt)
+            .FirstOrDefaultAsync(ct);
 
-        if (order is null || order.Phone.Length < 4 || !order.Phone.EndsWith(cleanLast4, StringComparison.Ordinal))
-            return null;
-
-        return MapPublicOrder(order);
+        return order is null ? null : MapPublicOrder(order);
     }
 
     public async Task<List<OnlineOrderDto>> GetOrdersAsync(string? status = null, CancellationToken ct = default)
@@ -813,6 +864,34 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
             .Take(take)
             .ToList();
         return list.Select(a => new AuditLogDto(a.Id, a.UserId, a.Action, a.Entity, a.AfterJson, a.At)).ToList();
+    }
+
+    private static DateTimeOffset CairoDateBoundaryUtc(DateOnly date, TimeZoneInfo zone)
+    {
+        var local = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        // Some time zones move clocks at midnight. Move to the first valid minute on that date.
+        for (var i = 0; zone.IsInvalidTime(local) && i < 180; i++) local = local.AddMinutes(1);
+        if (zone.IsInvalidTime(local))
+            throw new InvalidOperationException("تعذر حساب بداية اليوم بتوقيت القاهرة.");
+        if (zone.IsAmbiguousTime(local))
+        {
+            // The larger UTC offset represents the first occurrence of an ambiguous local time.
+            var offset = zone.GetAmbiguousTimeOffsets(local).Max();
+            return new DateTimeOffset(local, offset).ToUniversalTime();
+        }
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero);
+    }
+
+    private static TimeZoneInfo ResolveCairoTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo"); }
+        catch (TimeZoneNotFoundException)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Egypt Standard Time"); }
+            catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
+            { throw new InvalidOperationException("تعذر تحديد المنطقة الزمنية للقاهرة لإنشاء رقم الطلب اليومي بأمان.", ex); }
+        }
+        catch (InvalidTimeZoneException) { throw new InvalidOperationException("إعداد المنطقة الزمنية للقاهرة غير صالح."); }
     }
 
     public async Task<StoreSettingsDto> GetSettingsAsync(CancellationToken ct = default)

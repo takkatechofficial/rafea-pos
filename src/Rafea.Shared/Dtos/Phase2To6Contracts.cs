@@ -93,7 +93,21 @@ public sealed record CouponValidationDto(bool Valid, string Code, string Discoun
 
 // --- Online Store & Orders ---
 public sealed record DeliveryZoneDto(Guid Id, string Name, long FeePiasters, long MinOrderPiasters, string EtaText);
-public sealed record PublicStoreDto(string StoreName, string Phone, string TransferNumber, List<CategoryDto> Categories, List<DeliveryZoneDto> Zones, List<ItemDto> Items);
+public sealed record PublicStoreDto(
+    string StoreName,
+    string Phone,
+    string TransferNumber,
+    List<CategoryDto> Categories,
+    List<DeliveryZoneDto> Zones,
+    List<ItemDto> Items,
+    string StoreTemplate = "premium-grid",
+    string HeroTitle = "كل احتياجات بيتك في مكان واحد",
+    string HeroSubtitle = "اطلب بسهولة واستلم من الفرع أو لباب البيت",
+    string AccentColor = "#0D9488",
+    bool ShowCategories = true,
+    bool ShowOffers = true,
+    bool ShowTrackOrder = true,
+    bool ShowLogin = true);
 
 public sealed record OnlineOrderLineInput(Guid ItemId, decimal Quantity);
 public sealed record CreateOnlineOrderRequest(
@@ -131,7 +145,7 @@ public sealed record OnlineOrderDto(
     string? DriverPhone = null,
     List<OrderStatusHistoryDto>? History = null);
 
-public sealed record TrackOrderByCodeRequest(string OrderCode, string PhoneLast4);
+public sealed record TrackOrderByCodeRequest(string OrderCode, string PhoneLast4, DateOnly? OrderDate = null);
 public sealed record RejectOrderRequest(string Reason);
 public sealed record UploadProofRequest(string FileBase64OrName, string FileHash, string? TransactionRef = null);
 public sealed record PrivacyActionRequest(string Phone, string ActionType, string? Note = null); // OptOut | DeleteData

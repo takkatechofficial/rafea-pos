@@ -50,7 +50,7 @@ public interface IOnlineOrderService
     Task<AppResult<OnlineOrderDto>> UploadProofAsync(string orderCode, UploadProofRequest request, CancellationToken ct = default);
     Task<AppResult<OnlineOrderDto>> UploadProofFileAsync(string trackingToken, Stream fileStream, string fileName, long fileSize, string? transferRef, string storageRootPath, CancellationToken ct = default);
     Task<OnlineOrderDto?> TrackOrderAsync(string trackingToken, CancellationToken ct = default);
-    Task<OnlineOrderDto?> TrackOrderByCodeAsync(string orderCode, string phoneLast4, CancellationToken ct = default);
+    Task<OnlineOrderDto?> TrackOrderByCodeAsync(string orderCode, string phoneLast4, DateOnly? orderDate = null, CancellationToken ct = default);
     Task<List<OnlineOrderDto>> GetOrdersAsync(string? status = null, CancellationToken ct = default);
     Task<AppResult<OnlineOrderDto>> VerifyPaymentAsync(Guid orderId, CancellationToken ct = default);
     Task<AppResult<OnlineOrderDto>> RejectPaymentAsync(Guid orderId, string reason, CancellationToken ct = default);

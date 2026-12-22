@@ -19,12 +19,26 @@
 </div>
 
 <div class="rf-page-pad">
-    @if (!(Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || (Pos.CurrentSession?.User.Permissions?.Contains("stock.view", StringComparer.OrdinalIgnoreCase) ?? false)))
+    @if (!CanViewStock)
     {
         <div class="rf-empty">
             <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
             <h2 class="rf-empty-title">ليس لديك صلاحية عرض المخزون</h2>
             <p class="rf-empty-desc">هذه الصفحة تحتاج صلاحية (stock.view) — تواصل مع المدير لتفعيلها لحسابك.</p>
+        </div>
+    }
+    else if (stockLoading)
+    {
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    }
+    else if (!string.IsNullOrWhiteSpace(stockLoadError))
+    {
+        <div class="rf-empty" role="alert">
+            <RafeaIcon Name="alert" CssClass="rf-icon-lg" />
+            <div class="rf-empty-title">تعذر تحميل بيانات المخزون</div>
+            <div class="rf-empty-desc">@stockLoadError</div>
+            <button type="button" class="rf-btn-primary" @onclick="() => LoadTab(tab)">إعادة المحاولة</button>
         </div>
     }
     else
@@ -36,9 +50,9 @@
             <span style="font-size:13px;color:var(--rf-ink-2);line-height:1.6">ابحث عن الصنف بالاسم، واضغط «+ زود مخزون»، اكتب الكمية اللي وصلت للمحل ثم اضغط «حفظ وزيادة المخزون». الزيادة هتتسجل كحركة مخزون.</span>
         </div>
         <input class="rf-input-search" type="search" placeholder="ابحث عن صنف في المخزون..." @bind="stockSearch" @bind:event="oninput" />
-        @if (!FilteredLevels.Any())
+        @if (!FilteredLevels.Any() && !CatalogWithoutStock.Any())
         {
-            <div class="rf-empty"><RafeaIcon Name="search" CssClass="rf-icon-lg" /><div class="rf-empty-title">لا توجد أصناف مطابقة</div></div>
+            <div class="rf-empty"><RafeaIcon Name="search" CssClass="rf-icon-lg" /><div class="rf-empty-title">لا توجد أرصدة مطابقة</div><div class="rf-empty-desc">لو الصنف جديد أو ملوش رصيد في الفرع، اختاره من «أصناف بدون رصيد» بعد تحميل قائمة الأصناف.</div></div>
         }
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
             @foreach (var s in FilteredLevels)
@@ -61,6 +75,28 @@
                 </div>
             }
         </div>
+        @if (!string.IsNullOrWhiteSpace(itemCatalogLoadError))
+        {
+            <div class="rf-badge warning" style="margin-top:10px;justify-content:center">@itemCatalogLoadError</div>
+        }
+        @if (CanAdjustStock && CatalogWithoutStock.Any())
+        {
+            <div class="rf-card" style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+                <strong>أصناف لسه مفيش لها رصيد في الفرع</strong>
+                <span class="rf-empty-desc">اختار الصنف وسجّل أول كمية وصلت للمحل. مش محتاج تمسح الصنف أو تضيفه من جديد.</span>
+                @foreach (var item in FilteredCatalogWithoutStock.Take(30))
+                {
+                    <div class="rf-list-row" style="padding-inline:0">
+                        <div style="flex:1;min-width:0"><strong>@item.NameAr</strong><div class="rf-cart-meta">@item.BaseUnit · بدون رصيد مسجل</div></div>
+                        <button type="button" class="rf-chip active" @onclick="() => OpenRestock(item)">إضافة رصيد</button>
+                    </div>
+                }
+            </div>
+        }
+        else if (!CanAdjustStock)
+        {
+            <div class="rf-badge warning" style="margin-top:10px;justify-content:center">إضافة المخزون للمدير أو المستخدم الذي لديه stock.adjust. اطلب من المدير إضافة الكمية.</div>
+        }
     }
     else if (tab == "batches")
     {
@@ -168,9 +204,18 @@
 
 @code {
     private string tab = "levels";
+    private bool CanViewStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.view");
     private bool CanAdjustStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.adjust");
     private bool CanCountStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.count");
-    private StockLevelDto? restockItem;
+    private sealed record RestockTarget(Guid ItemId, string ItemNameAr, decimal Quantity, string BaseUnit);
+    private RestockTarget? restockItem;
+    private bool stockLoading;
+    private string? stockLoadError;
+    private string? itemCatalogLoadError;
+    private List<ItemDto> catalogWithoutStock = new();
+    private IEnumerable<ItemDto> FilteredCatalogWithoutStock => string.IsNullOrWhiteSpace(stockSearch)
+        ? catalogWithoutStock
+        : catalogWithoutStock.Where(i => i.NameAr.Contains(stockSearch.Trim(), StringComparison.OrdinalIgnoreCase));
     private decimal restockQty = 10;
     private string restockNote = "توريد سريع";
     private bool isRestocking;
@@ -181,9 +226,16 @@
 
     private void OpenRestock(StockLevelDto item)
     {
-        restockItem = item;
+        restockItem = new RestockTarget(item.ItemId, item.ItemNameAr, item.Quantity, item.BaseUnit);
         restockQty = 10;
-        restockNote = "توريد سريع";
+        restockNote = "توريد جديد";
+    }
+
+    private void OpenRestock(ItemDto item)
+    {
+        restockItem = new RestockTarget(item.Id, item.NameAr, item.StockQuantity, item.BaseUnit);
+        restockQty = 10;
+        restockNote = "إنشاء أول رصيد للفرع";
     }
 
     private async Task ConfirmRestockAsync()
@@ -196,7 +248,7 @@
         {
             var itemName = restockItem.ItemNameAr;
             var unit = restockItem.BaseUnit;
-            var res = await Api.AdjustStockAsync(new AdjustStockRequest(restockItem.ItemId, restockQty, "Restock", restockNote));
+            var res = await Api.AdjustStockAsync(new AdjustStockRequest(restockItem.ItemId, restockQty, "Restock", string.IsNullOrWhiteSpace(restockNote) ? "توريد جديد" : restockNote));
             if (res.Ok)
             {
                 Pos.ShowToast($"تمت إضافة {restockQty} {unit} إلى {itemName}", "success");
@@ -228,25 +280,88 @@
     private async Task LoadTab(string t)
     {
         tab = t;
-        if (t is "levels" or "low")
+        stockLoading = true;
+        stockLoadError = null;
+        itemCatalogLoadError = null;
+        try
         {
-            var r = await Api.GetStockLevelsAsync(t == "low" ? "low" : null);
-            if (r.Ok && r.Data is not null) levels = r.Data;
+            if (t is "levels" or "low")
+            {
+                var r = await Api.GetStockLevelsAsync(t == "low" ? "low" : null);
+                if (!r.Ok || r.Data is null)
+                    stockLoadError = r.Problem?.Title ?? (r.IsNetworkError ? "الاتصال بالسيرفر غير متاح. تحقق من الإنترنت وحاول مرة أخرى." : "الحساب لا يملك صلاحية stock.view أو حدث خطأ في تحميل الأرصدة.");
+                else
+                {
+                    levels = r.Data;
+                    catalogWithoutStock.Clear();
+                    if (CanAdjustStock)
+                    {
+                        // The "low" tab returns only low-stock records. Use the full
+                        // branch balance list when checking for items with no StockLevel.
+                        var allStock = t == "low" ? await Api.GetStockLevelsAsync() : r;
+                        if (!allStock.Ok || allStock.Data is null)
+                        {
+                            itemCatalogLoadError = allStock.Problem?.Title ?? "تعذر قراءة كل أرصدة الفرع للتحقق من الأصناف التي لم يُنشأ لها رصيد.";
+                        }
+                        else
+                        {
+                            var stockIds = allStock.Data.Select(x => x.ItemId).ToHashSet();
+                            var allItems = new List<ItemDto>();
+                            const int pageSize = 200;
+                            var page = 1;
+                            int total;
+                            do
+                            {
+                                var items = await Api.GetItemsAsync(page: page, pageSize: pageSize);
+                                if (!items.Ok || items.Data is null)
+                                {
+                                    itemCatalogLoadError = items.Problem?.Title ?? "تم تحميل الأرصدة، لكن تعذر تحميل كل الأصناف. اضغط إعادة التحميل.";
+                                    break;
+                                }
+
+                                allItems.AddRange(items.Data.Items);
+                                total = items.Data.Total;
+                                page++;
+                            }
+                            while (allItems.Count < total);
+
+                            if (string.IsNullOrWhiteSpace(itemCatalogLoadError))
+                            {
+                                catalogWithoutStock = allItems
+                                    .Where(i => i.IsActive && !stockIds.Contains(i.Id))
+                                    .OrderBy(i => i.NameAr)
+                                    .ToList();
+                            }
+                        }
+                    }
+                }
+            }
+            else if (t == "batches")
+            {
+                var r = await Api.GetBatchesAsync();
+                if (!r.Ok || r.Data is null) stockLoadError = r.Problem?.Title ?? "تعذر تحميل الدفعات والصلاحية.";
+                else batches = r.Data;
+            }
+            else if (t == "movements")
+            {
+                var r = await Api.GetStockMovementsAsync();
+                if (!r.Ok || r.Data is null) stockLoadError = r.Problem?.Title ?? "تعذر تحميل حركة المخزن.";
+                else movements = r.Data;
+            }
+            else if (t == "counts")
+            {
+                var r = await Api.GetStockCountsAsync();
+                if (!r.Ok || r.Data is null) stockLoadError = r.Problem?.Title ?? "تعذر تحميل جلسات الجرد.";
+                else counts = r.Data;
+            }
         }
-        else if (t == "batches")
+        catch (Exception ex)
         {
-            var r = await Api.GetBatchesAsync();
-            if (r.Ok && r.Data is not null) batches = r.Data;
+            stockLoadError = $"تعذر الاتصال أو قراءة بيانات المخزون: {ex.Message}";
         }
-        else if (t == "movements")
+        finally
         {
-            var r = await Api.GetStockMovementsAsync();
-            if (r.Ok && r.Data is not null) movements = r.Data;
-        }
-        else if (t == "counts")
-        {
-            var r = await Api.GetStockCountsAsync();
-            if (r.Ok && r.Data is not null) counts = r.Data;
+            stockLoading = false;
         }
     }
 

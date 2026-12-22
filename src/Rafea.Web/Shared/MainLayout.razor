@@ -18,7 +18,7 @@
     @if (!initialized)
     {
         <div class="rf-boot">
-            <div class="rf-boot-logo">ر</div>
+            <RafeaBrand CssClass="rf-boot-brand" />
             <div class="rf-boot-title">سوبر ماركت الرافع</div>
             <div class="rf-skeleton-row"></div>
             <div class="rf-skeleton-row"></div>
@@ -40,7 +40,7 @@
 
         @if (Pos.CurrentSession is not null && !IsPrintRoute)
         {
-            <nav class="rf-navbar" aria-label="التنقل الرئيسي">
+            <nav class="rf-navbar @(IsOwnerOrManager ? "rf-navbar-manager" : "rf-navbar-standard")" aria-label="التنقل الرئيسي">
                 @if (CanUsePos)
                 {
                     <NavLink href="/" Match="NavLinkMatch.All" class="rf-nav-item">
