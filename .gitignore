@@ -1,5 +1,5 @@
-bin/
-obj/
+**/bin/
+**/obj/
 *.db
 *.db-shm
 *.db-wal
@@ -10,3 +10,9 @@ obj/
 node_modules/
 publish/
 shots/
+.env
+.env.*
+!.env.example
+App_Data/
+*.dump
+*.backup
