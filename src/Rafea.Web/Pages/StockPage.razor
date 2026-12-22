@@ -50,7 +50,7 @@
             <span style="font-size:13px;color:var(--rf-ink-2);line-height:1.6">ابحث عن الصنف بالاسم، واضغط «+ زود مخزون»، اكتب الكمية اللي وصلت للمحل ثم اضغط «حفظ وزيادة المخزون». الزيادة هتتسجل كحركة مخزون.</span>
         </div>
         <input class="rf-input-search" type="search" placeholder="ابحث عن صنف في المخزون..." @bind="stockSearch" @bind:event="oninput" />
-        @if (!FilteredLevels.Any() && !CatalogWithoutStock.Any())
+        @if (!FilteredLevels.Any() && !catalogWithoutStock.Any())
         {
             <div class="rf-empty"><RafeaIcon Name="search" CssClass="rf-icon-lg" /><div class="rf-empty-title">لا توجد أرصدة مطابقة</div><div class="rf-empty-desc">لو الصنف جديد أو ملوش رصيد في الفرع، اختاره من «أصناف بدون رصيد» بعد تحميل قائمة الأصناف.</div></div>
         }
@@ -79,7 +79,7 @@
         {
             <div class="rf-badge warning" style="margin-top:10px;justify-content:center">@itemCatalogLoadError</div>
         }
-        @if (CanAdjustStock && CatalogWithoutStock.Any())
+        @if (CanAdjustStock && catalogWithoutStock.Any())
         {
             <div class="rf-card" style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
                 <strong>أصناف لسه مفيش لها رصيد في الفرع</strong>
