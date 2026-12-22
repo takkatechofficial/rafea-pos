@@ -36,7 +36,8 @@ public sealed record StockLevelDto(
     decimal ReorderLevel,
     long CostValuePiasters,
     long RetailValuePiasters,
-    bool IsLowStock);
+    bool IsLowStock,
+    bool IsWeighed = false);
 
 public sealed record StockMovementDto(
     Guid Id,

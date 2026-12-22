@@ -196,7 +196,8 @@ public sealed class ReturnAndInventoryService : IReturnService, IInventoryServic
                 item.ReorderLevel,
                 (long)Math.Round(quantity * avgCost, MidpointRounding.AwayFromZero),
                 (long)Math.Round(quantity * retail, MidpointRounding.AwayFromZero),
-                quantity <= item.ReorderLevel);
+                quantity <= item.ReorderLevel,
+                item.IsWeighed);
         }).ToList();
 
         if (string.Equals(filter, "low", StringComparison.OrdinalIgnoreCase))

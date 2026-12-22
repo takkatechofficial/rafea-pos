@@ -2,6 +2,7 @@
 @inject RafeaApiClient Api
 @inject PosStateService Pos
 @inject IJSRuntime JS
+@inject NavigationManager Nav
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -50,9 +51,17 @@
             <span style="font-size:13px;color:var(--rf-ink-2);line-height:1.6">ابحث عن الصنف بالاسم، واضغط «+ زود مخزون»، اكتب الكمية اللي وصلت للمحل ثم اضغط «حفظ وزيادة المخزون». الزيادة هتتسجل كحركة مخزون.</span>
         </div>
         <input class="rf-input-search" type="search" placeholder="ابحث عن صنف في المخزون..." @bind="stockSearch" @bind:event="oninput" />
-        @if (!FilteredLevels.Any() && !catalogWithoutStock.Any())
+        @if (!FilteredLevels.Any())
         {
-            <div class="rf-empty"><RafeaIcon Name="search" CssClass="rf-icon-lg" /><div class="rf-empty-title">لا توجد أرصدة مطابقة</div><div class="rf-empty-desc">لو الصنف جديد أو ملوش رصيد في الفرع، اختاره من «أصناف بدون رصيد» بعد تحميل قائمة الأصناف.</div></div>
+            <div class="rf-empty">
+                <RafeaIcon Name="search" CssClass="rf-icon-lg" />
+                <div class="rf-empty-title">مفيش أصناف مطابقة</div>
+                <div class="rf-empty-desc">جرّب اسمًا مختلفًا أو أضف صنفًا جديدًا من شاشة الأصناف.</div>
+                @if (CanAdjustStock)
+                {
+                    <a class="rf-btn-primary" href="/items">فتح الأصناف</a>
+                }
+            </div>
         }
         <div class="rf-list" style="border-radius:16px;overflow:hidden">
             @foreach (var s in FilteredLevels)
@@ -75,27 +84,9 @@
                 </div>
             }
         </div>
-        @if (!string.IsNullOrWhiteSpace(itemCatalogLoadError))
+        @if (!CanAdjustStock)
         {
-            <div class="rf-badge warning" style="margin-top:10px;justify-content:center">@itemCatalogLoadError</div>
-        }
-        @if (CanAdjustStock && catalogWithoutStock.Any())
-        {
-            <div class="rf-card" style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
-                <strong>أصناف لسه مفيش لها رصيد في الفرع</strong>
-                <span class="rf-empty-desc">اختار الصنف وسجّل أول كمية وصلت للمحل. مش محتاج تمسح الصنف أو تضيفه من جديد.</span>
-                @foreach (var item in FilteredCatalogWithoutStock.Take(30))
-                {
-                    <div class="rf-list-row" style="padding-inline:0">
-                        <div style="flex:1;min-width:0"><strong>@item.NameAr</strong><div class="rf-cart-meta">@item.BaseUnit · بدون رصيد مسجل</div></div>
-                        <button type="button" class="rf-chip active" @onclick="() => OpenRestock(item)">إضافة رصيد</button>
-                    </div>
-                }
-            </div>
-        }
-        else if (!CanAdjustStock)
-        {
-            <div class="rf-badge warning" style="margin-top:10px;justify-content:center">إضافة المخزون للمدير أو المستخدم الذي لديه stock.adjust. اطلب من المدير إضافة الكمية.</div>
+            <div class="rf-badge warning" style="margin-top:10px;justify-content:center">الرصيد ظاهر للقراءة فقط. اطلب من المدير زيادة الكمية؛ التعديل يحتاج صلاحية stock.adjust.</div>
         }
     }
     else if (tab == "batches")
@@ -175,27 +166,56 @@
                 <h2 class="rf-sheet-title">زيادة مخزون: @restockItem.ItemNameAr</h2>
                 <button class="rf-icon-btn" @onclick="() => restockItem = null" aria-label="إغلاق"><RafeaIcon Name="x" /></button>
             </div>
-            <div class="rf-sheet-body" style="gap:10px">
-                <div class="rf-badge info" style="justify-content:center">الرصيد الحالي: <bdi class="num">@restockItem.Quantity @restockItem.BaseUnit</bdi></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center">
-                    <button type="button" class="rf-chip" @onclick="() => restockQty = 5">+5</button>
-                    <button type="button" class="rf-chip" @onclick="() => restockQty = 10">+10</button>
-                    <button type="button" class="rf-chip" @onclick="() => restockQty = 25">+25</button>
-                    <button type="button" class="rf-chip" @onclick="() => restockQty = 50">+50</button>
+            <div class="rf-sheet-body rf-restock-body">
+                <div class="rf-restock-balance">
+                    <span>الموجود حاليًا (للقراءة فقط)</span>
+                    <strong class="num">@MoneyHelper.FormatQuantity(restockItem.Quantity, restockItem.IsWeighed) @restockItem.BaseUnit</strong>
                 </div>
-                <div class="rf-field">
-                    <label class="rf-label">الكمية المراد إضافتها (@restockItem.BaseUnit)</label>
-                    <input class="rf-input num" type="number" step="0.25" inputmode="decimal" @bind="restockQty" />
+                <div class="rf-restock-chooser">
+                    <span class="rf-label">الكمية الجديدة اللي وصلت للمحل</span>
+                    <div class="rf-restock-stepper" aria-label="تحديد الكمية المراد إضافتها">
+                        <button type="button" class="rf-qty-btn" aria-label="تقليل الكمية" @onclick="() => ChangeRestockQty(-RestockStep)">−</button>
+                        <output class="rf-restock-amount num" aria-live="polite">@MoneyHelper.FormatQuantity(restockQty, restockItem.IsWeighed)</output>
+                        <button type="button" class="rf-qty-btn" aria-label="زيادة الكمية" @onclick="() => ChangeRestockQty(RestockStep)">+</button>
+                    </div>
+                    <div class="rf-restock-presets">
+                        @if (restockItem.IsWeighed)
+                        {
+                            <button type="button" class="rf-chip @(restockQty == .25m ? "active" : "")" @onclick="() => SetRestockQty(.25m)">0.25</button>
+                            <button type="button" class="rf-chip @(restockQty == .5m ? "active" : "")" @onclick="() => SetRestockQty(.5m)">0.50</button>
+                            <button type="button" class="rf-chip @(restockQty == 1m ? "active" : "")" @onclick="() => SetRestockQty(1m)">1</button>
+                            <button type="button" class="rf-chip @(restockQty == 2m ? "active" : "")" @onclick="() => SetRestockQty(2m)">2</button>
+                            <small class="rf-restock-unit">كل الأرقام بوحدة الصنف: @restockItem.BaseUnit</small>
+                        }
+                        else
+                        {
+                            <button type="button" class="rf-chip @(restockQty == 1m ? "active" : "")" @onclick="() => SetRestockQty(1m)">1</button>
+                            <button type="button" class="rf-chip @(restockQty == 5m ? "active" : "")" @onclick="() => SetRestockQty(5m)">5</button>
+                            <button type="button" class="rf-chip @(restockQty == 10m ? "active" : "")" @onclick="() => SetRestockQty(10m)">10</button>
+                            <button type="button" class="rf-chip @(restockQty == 25m ? "active" : "")" @onclick="() => SetRestockQty(25m)">25</button>
+                        }
+                    </div>
+                </div>
+                <div class="rf-restock-preview">
+                    <span>الرصيد بعد الإضافة</span>
+                    <strong class="num">@MoneyHelper.FormatQuantity(RestockNewBalance, restockItem.IsWeighed) @restockItem.BaseUnit</strong>
                 </div>
                 <div class="rf-field">
                     <label class="rf-label">ملاحظة (اختياري)</label>
-                    <input class="rf-input" placeholder="توريد جديد / جرد" @bind="restockNote" />
+                    <input class="rf-input" placeholder="مثال: توريد المورد اليوم" @bind="restockNote" />
                 </div>
+                @if (!string.IsNullOrWhiteSpace(restockError))
+                {
+                    <div class="rf-restock-error" role="alert">
+                        <strong>ما تمتّش الزيادة</strong>
+                        <span>@restockError</span>
+                    </div>
+                }
             </div>
             <div class="rf-sheet-footer" style="gap:8px">
                 <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="() => restockItem = null">إلغاء</button>
                 <button type="button" class="rf-btn-primary" style="flex:2" disabled="@(isRestocking || restockQty <= 0)" @onclick="ConfirmRestockAsync">
-                    @(isRestocking ? "جاري الحفظ..." : "حفظ وزيادة المخزون")
+                    @(isRestocking ? "جاري الحفظ..." : $"تأكيد إضافة {MoneyHelper.FormatQuantity(restockQty, restockItem.IsWeighed)} {restockItem.BaseUnit}")
                 </button>
             </div>
         </div>
@@ -207,16 +227,18 @@
     private bool CanViewStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.view");
     private bool CanAdjustStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.adjust");
     private bool CanCountStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.count");
-    private sealed record RestockTarget(Guid ItemId, string ItemNameAr, decimal Quantity, string BaseUnit);
+    [SupplyParameterFromQuery(Name = "itemId")]
+    public Guid? RequestedItemId { get; set; }
+    private bool initialLoadDone;
+    private Guid? lastHandledRequestedItemId;
+    private sealed record RestockTarget(Guid ItemId, string ItemNameAr, decimal Quantity, string BaseUnit, bool IsWeighed);
     private RestockTarget? restockItem;
+    private string? restockError;
+    private decimal RestockStep => restockItem?.IsWeighed == true ? 0.25m : 1m;
+    private decimal RestockNewBalance => (restockItem?.Quantity ?? 0m) + restockQty;
     private bool stockLoading;
     private string? stockLoadError;
-    private string? itemCatalogLoadError;
-    private List<ItemDto> catalogWithoutStock = new();
-    private IEnumerable<ItemDto> FilteredCatalogWithoutStock => string.IsNullOrWhiteSpace(stockSearch)
-        ? catalogWithoutStock
-        : catalogWithoutStock.Where(i => i.NameAr.Contains(stockSearch.Trim(), StringComparison.OrdinalIgnoreCase));
-    private decimal restockQty = 10;
+    private decimal restockQty = 1;
     private string restockNote = "توريد سريع";
     private bool isRestocking;
     private string stockSearch = "";
@@ -226,23 +248,50 @@
 
     private void OpenRestock(StockLevelDto item)
     {
-        restockItem = new RestockTarget(item.ItemId, item.ItemNameAr, item.Quantity, item.BaseUnit);
-        restockQty = 10;
+        restockItem = new RestockTarget(item.ItemId, item.ItemNameAr, item.Quantity, item.BaseUnit, item.IsWeighed);
+        restockQty = item.IsWeighed ? 0.25m : 1m;
         restockNote = "توريد جديد";
+        restockError = null;
     }
 
-    private void OpenRestock(ItemDto item)
+    private void SetRestockQty(decimal value)
     {
-        restockItem = new RestockTarget(item.Id, item.NameAr, item.StockQuantity, item.BaseUnit);
-        restockQty = 10;
-        restockNote = "إنشاء أول رصيد للفرع";
+        if (value <= 0) return;
+        restockQty = value;
+        restockError = null;
+    }
+
+    private void ChangeRestockQty(decimal delta)
+    {
+        restockQty = Math.Max(0, restockQty + delta);
+        if (restockItem?.IsWeighed == true) restockQty = decimal.Round(restockQty, 3);
+        restockError = null;
+    }
+
+    private string GetRestockError(ApiCallResult<object> result)
+    {
+        if (result.IsNetworkError)
+            return "الاتصال بالسيرفر غير متاح. الكمية لم تتغير؛ راجع الإنترنت واضغط تأكيد مرة أخرى.";
+        var problem = result.Problem;
+        if (problem is null) return "السيرفر لم يؤكد حفظ الكمية. راجع حركة المخزون قبل إعادة المحاولة.";
+        return problem.Code switch
+        {
+            "STOCK_DELTA_INVALID" => "الكمية لازم تكون أكبر من صفر وأقل من مليون.",
+            "STOCK_ITEM_REQUIRED" or "ITEM_NOT_FOUND" => "الصنف غير موجود أو غير نشط. حدّث قائمة الأصناف.",
+            "STOCK_REASON_REQUIRED" => "سبب الزيادة مطلوب. اكتب ملاحظة للتوريد.",
+            _ when problem.Status == 401 => "انتهت جلسة الدخول. سجّل الدخول مرة أخرى.",
+            _ when problem.Status == 403 => "حسابك لا يملك صلاحية stock.adjust. اطلب من المدير تفعيل صلاحية تعديل المخزون.",
+            _ when problem.Status >= 500 => "حدث خطأ داخل السيرفر. لم نغلق شاشة الزيادة؛ راجع حركة المخزون قبل المحاولة مرة أخرى.",
+            _ => string.IsNullOrWhiteSpace(problem.Detail) ? problem.Title : problem.Detail
+        };
     }
 
     private async Task ConfirmRestockAsync()
     {
         if (restockItem is null || restockQty <= 0 || isRestocking) return;
-        var confirmed = await JS.InvokeAsync<bool>("confirm", $"تأكيد زيادة مخزون {restockItem.ItemNameAr} بمقدار {restockQty} {restockItem.BaseUnit}؟");
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"تأكيد زيادة مخزون {restockItem.ItemNameAr} بمقدار {MoneyHelper.FormatQuantity(restockQty, restockItem.IsWeighed)} {restockItem.BaseUnit}؟");
         if (!confirmed) return;
+        restockError = null;
         isRestocking = true;
         try
         {
@@ -257,12 +306,14 @@
             }
             else
             {
-                Pos.ShowToast(res.Problem?.Title ?? "تعذر زيادة المخزون — تأكد من الصلاحية", "danger");
+                restockError = GetRestockError(res);
+                Pos.ShowToast("لم يتم تأكيد زيادة المخزون. راجع سبب الرفض الظاهر في الشاشة.", "danger");
             }
         }
-        catch (Exception ex)
+        catch
         {
-            Pos.ShowToast($"تعذر الاتصال أثناء زيادة المخزون: {ex.Message}", "danger");
+            restockError = "حصل خطأ أثناء الاتصال. الكمية المختارة ما زالت محفوظة في الشاشة؛ راجع حركة المخزون قبل تكرار المحاولة.";
+            Pos.ShowToast("تعذر تأكيد العملية بسبب خطأ اتصال.", "danger");
         }
         finally
         {
@@ -275,14 +326,29 @@
     private List<StockMovementDto> movements = new();
     private List<StockCountDto> counts = new();
 
-    protected override async Task OnInitializedAsync() => await LoadTab("levels");
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!initialLoadDone)
+        {
+            initialLoadDone = true;
+            await LoadTab("levels");
+        }
+
+        if (RequestedItemId.HasValue && RequestedItemId != lastHandledRequestedItemId && !stockLoading)
+        {
+            lastHandledRequestedItemId = RequestedItemId;
+            var itemId = RequestedItemId.Value;
+            var level = levels.FirstOrDefault(x => x.ItemId == itemId);
+            if (level is not null) OpenRestock(level);
+            else Pos.ShowToast("لم نعثر على الصنف في قائمة أرصدة هذا الفرع. ارجع إلى الأصناف وحدّث القائمة ثم حاول مرة أخرى.", "warning");
+        }
+    }
 
     private async Task LoadTab(string t)
     {
         tab = t;
         stockLoading = true;
         stockLoadError = null;
-        itemCatalogLoadError = null;
         try
         {
             if (t is "levels" or "low")
@@ -293,47 +359,9 @@
                 else
                 {
                     levels = r.Data;
-                    catalogWithoutStock.Clear();
-                    if (CanAdjustStock)
-                    {
-                        // The "low" tab returns only low-stock records. Use the full
-                        // branch balance list when checking for items with no StockLevel.
-                        var allStock = t == "low" ? await Api.GetStockLevelsAsync() : r;
-                        if (!allStock.Ok || allStock.Data is null)
-                        {
-                            itemCatalogLoadError = allStock.Problem?.Title ?? "تعذر قراءة كل أرصدة الفرع للتحقق من الأصناف التي لم يُنشأ لها رصيد.";
-                        }
-                        else
-                        {
-                            var stockIds = allStock.Data.Select(x => x.ItemId).ToHashSet();
-                            var allItems = new List<ItemDto>();
-                            const int pageSize = 200;
-                            var page = 1;
-                            int total;
-                            do
-                            {
-                                var items = await Api.GetItemsAsync(page: page, pageSize: pageSize);
-                                if (!items.Ok || items.Data is null)
-                                {
-                                    itemCatalogLoadError = items.Problem?.Title ?? "تم تحميل الأرصدة، لكن تعذر تحميل كل الأصناف. اضغط إعادة التحميل.";
-                                    break;
-                                }
-
-                                allItems.AddRange(items.Data.Items);
-                                total = items.Data.Total;
-                                page++;
-                            }
-                            while (allItems.Count < total);
-
-                            if (string.IsNullOrWhiteSpace(itemCatalogLoadError))
-                            {
-                                catalogWithoutStock = allItems
-                                    .Where(i => i.IsActive && !stockIds.Contains(i.Id))
-                                    .OrderBy(i => i.NameAr)
-                                    .ToList();
-                            }
-                        }
-                    }
+                    // The stock endpoint returns every active item in this branch.
+                    // Items without a StockLevel row are represented with Quantity = 0,
+                    // and the adjustment endpoint creates the first row when needed.
                 }
             }
             else if (t == "batches")
@@ -355,9 +383,9 @@
                 else counts = r.Data;
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            stockLoadError = $"تعذر الاتصال أو قراءة بيانات المخزون: {ex.Message}";
+            stockLoadError = "تعذر الاتصال أو قراءة بيانات المخزون. تأكد من الإنترنت وصلاحية عرض المخزون، ثم اضغط إعادة المحاولة.";
         }
         finally
         {

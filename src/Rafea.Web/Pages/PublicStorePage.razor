@@ -80,21 +80,41 @@
                     </div>
                     <div style="font-size:12px;color:var(--rf-ink-2)">اكتب رقم الطلب <strong dir="ltr" style="unicode-bidi:plaintext">@trackedOrder.Code</strong> في ملاحظات التحويل.</div>
 
-                    <label style="border:2px dashed var(--rf-line);border-radius:14px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;background:var(--rf-surface)">
-                        <InputFile OnChange="OnProofFileSelected" accept="image/*" capture style="display:none" />
+                    <div class="rf-proof-picker">
                         @if (!string.IsNullOrEmpty(proofPreviewDataUrl))
                         {
-                            <img src="@proofPreviewDataUrl" alt="معاينة الإثبات" style="width:96px;height:96px;object-fit:cover;border-radius:12px" />
-                            <span style="font-size:12px;color:var(--rf-success);font-weight:600">تم اختيار الصورة: @proofFileName</span>
-                            <button type="button" class="rf-btn-secondary" style="height:32px;font-size:12px" @onclick="ClearProofFile" @onclick:stopPropagation="true">شيل الصورة</button>
+                            <img src="@proofPreviewDataUrl" alt="معاينة إثبات التحويل" class="rf-proof-preview" />
+                        }
+                        @if (proofFile is not null)
+                        {
+                            <div class="rf-proof-selected" role="status">
+                                <strong>الصورة جاهزة للإرسال</strong>
+                                <span>@proofFileName</span>
+                                @if (string.IsNullOrEmpty(proofPreviewDataUrl))
+                                {
+                                    <small>تم اختيار الملف. المعاينة غير متاحة لهذا النوع على المتصفح، لكن يمكن إرساله.</small>
+                                }
+                                <button type="button" class="rf-btn-secondary" style="height:36px" @onclick="ClearProofFile">اختيار صورة أخرى</button>
+                            </div>
                         }
                         else
                         {
-                            <RafeaIcon Name="camera" CssClass="rf-icon-lg" />
-                            <span style="font-weight:700">ارفع صورة إثبات التحويل</span>
-                            <span style="font-size:11px;color:var(--rf-ink-2)">JPG / PNG / WEBP · بحد أقصى 5 ميجابايت</span>
+                            <strong>اختار صورة إثبات التحويل</strong>
+                            <div class="rf-proof-picker-actions">
+                                <InputFile id="proofCameraInput" class="rf-file-input-hidden" OnChange="OnProofFileSelected" accept="image/*,.heic,.heif" capture="environment" />
+                                <label for="proofCameraInput" class="rf-btn-secondary rf-proof-source-btn">
+                                    <RafeaIcon Name="camera" CssClass="rf-icon-sm" />
+                                    <span>افتح الكاميرا</span>
+                                </label>
+                                <InputFile id="proofGalleryInput" class="rf-file-input-hidden" OnChange="OnProofFileSelected" accept="image/*,.heic,.heif" />
+                                <label for="proofGalleryInput" class="rf-btn-secondary rf-proof-source-btn">
+                                    <RafeaIcon Name="image" CssClass="rf-icon-sm" />
+                                    <span>اختار من الصور</span>
+                                </label>
+                            </div>
+                            <small>JPG / PNG / WEBP / HEIC · بحد أقصى 5 ميجابايت</small>
                         }
-                    </label>
+                    </div>
 
                     <div class="rf-field" style="text-align:start">
                         <label class="rf-label">رقم العملية/المرجع (اختياري)</label>
@@ -584,33 +604,77 @@
 
     private async Task OnProofFileSelected(InputFileChangeEventArgs e)
     {
-        proofError = null;
-        proofFile = e.File;
-        if (proofFile is null) return;
-        if (proofFile.Size <= 0 || proofFile.Size > 5 * 1024 * 1024)
+        ClearProofFile();
+        var selectedFile = e.File;
+        if (selectedFile is null) return;
+        if (selectedFile.Size < 1024)
         {
-            proofError = "الصورة فارغة أو أكبر من 5 ميجابايت. اختر صورة أصغر.";
-            ClearProofFile();
+            proofError = "الصورة فارغة أو صغيرة جدًا. اختار صورة أوضح.";
             return;
         }
+        if (selectedFile.Size > 5 * 1024 * 1024)
+        {
+            proofError = "حجم الصورة أكبر من 5 ميجابايت. قلّل حجمها أو اختار صورة تانية.";
+            return;
+        }
+
+        var contentType = (selectedFile.ContentType ?? string.Empty).ToLowerInvariant();
+        var extension = Path.GetExtension(selectedFile.Name).ToLowerInvariant();
+        var supported = contentType is "image/jpeg" or "image/png" or "image/webp" or "image/heic" or "image/heif"
+            || extension is ".jpg" or ".jpeg" or ".png" or ".webp" or ".heic" or ".heif";
+        if (!supported)
+        {
+            proofError = "نوع الصورة غير مدعوم. استخدم JPG أو PNG أو WEBP أو HEIC.";
+            return;
+        }
+
         try
         {
             using var ms = new MemoryStream();
-            await proofFile.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
+            await selectedFile.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
             proofBytes = ms.ToArray();
-            proofFileName = proofFile.Name;
-            proofPreviewDataUrl = $"data:{proofFile.ContentType};base64,{Convert.ToBase64String(proofBytes)}";
+            proofFile = selectedFile;
+            proofFileName = selectedFile.Name;
+            var isHeic = contentType is "image/heic" or "image/heif" || extension is ".heic" or ".heif";
+            if (!isHeic)
+            {
+                var safeType = contentType.StartsWith("image/", StringComparison.Ordinal) ? contentType : "image/jpeg";
+                proofPreviewDataUrl = $"data:{safeType};base64,{Convert.ToBase64String(proofBytes)}";
+            }
         }
-        catch (Exception ex)
+        catch
         {
-            proofError = $"تعذر قراءة الصورة على الجهاز: {ex.Message}";
             ClearProofFile();
+            proofError = "المتصفح لم يقدر يقرأ الصورة من الجهاز. جرّب اختيارها مرة تانية من الصور.";
         }
     }
 
     private void ClearProofFile()
     {
-        proofFile = null; proofBytes = null; proofFileName = null; proofPreviewDataUrl = null; proofError = null;
+        proofFile = null;
+        proofBytes = null;
+        proofFileName = null;
+        proofPreviewDataUrl = null;
+        proofError = null;
+    }
+
+    private static string ProofFailureMessage(ApiProblem? problem, bool isNetworkError)
+    {
+        if (isNetworkError) return "الاتصال بالسيرفر انقطع. الصورة لم تُحذف من الشاشة؛ اتصل بالإنترنت واضغط إعادة الإرسال.";
+        if (problem is null) return "السيرفر لم يؤكد وصول الصورة. راجع حالة الطلب قبل المحاولة مرة أخرى.";
+        return problem.Code switch
+        {
+            "PROOF_FILE_REQUIRED" => "اختار صورة إثبات التحويل أولًا.",
+            "PROOF_FILE_EMPTY" => "الصورة فارغة أو صغيرة جدًا. اختار صورة أوضح.",
+            "PROOF_TOO_LARGE" => "حجم الصورة أكبر من 5 ميجابايت.",
+            "PROOF_INVALID_TYPE" => "صيغة الصورة غير مدعومة. جرّب JPG أو PNG أو WEBP أو HEIC.",
+            "PROOF_DUPLICATE" => "نفس صورة التحويل مستخدمة في طلب آخر. اختار صورة التحويل الصحيحة لهذا الطلب.",
+            "ORDER_INVALID_STATE" => "الطلب لم يعد في حالة تسمح برفع إثبات الدفع. حدّث حالة الطلب.",
+            "ORDER_NOT_FOUND" => "الطلب غير موجود أو رابط المتابعة غير صحيح.",
+            _ when problem.Status == 429 => "تم رفع صور كثيرة خلال وقت قصير. استنى دقيقة ثم حاول مرة أخرى.",
+            _ when problem.Status == 413 => "حجم الصورة أكبر من الحد المسموح.",
+            _ => string.IsNullOrWhiteSpace(problem.Detail) ? problem.Title : problem.Detail
+        };
     }
 
     private async Task SubmitProofAsync()
@@ -650,13 +714,13 @@
                 return;
             }
 
-            proofError = res.Problem?.Title ?? "لم يتم إرسال الصورة. تأكد من الإنترنت ثم اضغط إعادة الإرسال.";
+            proofError = ProofFailureMessage(res.Problem, res.IsNetworkError);
             Pos.ShowToast(proofError, "danger");
         }
-        catch (Exception ex)
+        catch
         {
-            // Preserve selected bytes so the user can retry without choosing the image again.
-            proofError = $"لم يتم تأكيد إرسال الصورة: {ex.Message}. لم نحذف الصورة؛ اضغط إعادة المحاولة.";
+            // Keep the selected bytes: the server may have committed the upload before the response was lost.
+            proofError = "تعذر تأكيد وصول الصورة بسبب الاتصال. الصورة ما زالت مختارة؛ افحص حالة الطلب أولًا ثم أعد المحاولة عند الحاجة.";
             Pos.ShowToast("تعذر تأكيد إرسال إثبات الدفع", "danger");
         }
         finally

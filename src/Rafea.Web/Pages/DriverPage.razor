@@ -16,8 +16,8 @@
     </div>
     <div class="rf-topbar-end">
         <button class="rf-icon-btn" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تغيير مظهري الشخصي" title="تغيير المظهر"><RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" /></button>
-        <button class="rf-icon-btn" @onclick="LoadOrdersAsync" aria-label="تحديث الطلبات" title="تحديث">
-            <RafeaIcon Name="refresh" />
+        <button class="rf-icon-btn rf-refresh-control @(isRefreshing ? "is-refreshing" : "")" @onclick="() => LoadOrdersAsync(userInitiated: true)" disabled="@isRefreshing" aria-label="تحديث الطلبات" aria-busy="@isRefreshing" title="تحديث">
+            <RafeaIcon Name="refresh" CssClass="rf-refresh-glyph" />
         </button>
     </div>
 </header>
@@ -66,7 +66,7 @@
             <RafeaIcon Name="alert" CssClass="rf-icon-lg" />
             <h2 class="rf-empty-title">@loadError</h2>
             <p class="rf-empty-desc">تأكد من تسجيل الدخول بحساب له صلاحية متابعة الطلبات أو التوصيل.</p>
-            <button class="rf-btn-primary" @onclick="LoadOrdersAsync">جرّب تاني</button>
+            <button class="rf-btn-primary" @onclick="() => LoadOrdersAsync(userInitiated: true)">جرّب تاني</button>
         </div>
     }
     else if (FilteredOrders.Count == 0)
@@ -75,7 +75,7 @@
             <RafeaIcon Name="truck" CssClass="rf-icon-lg" />
             <h2 class="rf-empty-title">مفيش طلبات توصيل في القسم ده</h2>
             <p class="rf-empty-desc">أي طلب جاهز أو في الطريق للتوصيل هيظهر هنا تلقائيًا.</p>
-            <button class="rf-btn-secondary" @onclick="LoadOrdersAsync">تحديث القائمة</button>
+            <button class="rf-btn-secondary" @onclick="() => LoadOrdersAsync(userInitiated: true)">تحديث القائمة</button>
         </div>
     }
     else
@@ -192,6 +192,7 @@
     private List<OnlineOrderDto> allOrders = new();
     private string activeTab = "active";
     private bool isLoading = true;
+    private bool isRefreshing;
     private string? loadError;
     private Guid? busyOrderId;
     private readonly HashSet<Guid> knownReadyIds = new();
@@ -226,29 +227,52 @@
         try
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
-                await InvokeAsync(LoadOrdersAsync);
+                await InvokeAsync(() => LoadOrdersAsync(userInitiated: false));
         }
         catch (OperationCanceledException) { }
     }
 
-    private async Task LoadOrdersAsync()
+    private async Task LoadOrdersAsync(bool userInitiated = false)
     {
-        isLoading = true;
+        var isFirstLoad = !firstLoadComplete && allOrders.Count == 0;
+        if (isFirstLoad) isLoading = true;
+        if (userInitiated) isRefreshing = true;
         loadError = null;
-        var res = await Api.GetOrdersAsync();
-        isLoading = false;
-        if (res.Ok && res.Data is not null)
+        try
         {
-            var readyOrders = res.Data.Where(o => o.Status == "Ready").ToList();
-            var incoming = readyOrders.Where(o => !knownReadyIds.Contains(o.Id)).ToList();
-            if (firstLoadComplete && incoming.Count > 0)
-                Pos.ShowToast($"فيه {incoming.Count} طلب جديد جاهز للتوصيل", "success");
-            foreach (var order in readyOrders) knownReadyIds.Add(order.Id);
-            allOrders = res.Data;
-            firstLoadComplete = true;
+            var res = await Api.GetOrdersAsync();
+            if (res.Ok && res.Data is not null)
+            {
+                var readyOrders = res.Data.Where(o => o.Status == "Ready").ToList();
+                var incoming = readyOrders.Where(o => !knownReadyIds.Contains(o.Id)).ToList();
+                if (firstLoadComplete && incoming.Count > 0)
+                    Pos.ShowToast($"فيه {incoming.Count} طلب جديد جاهز للتوصيل", "success");
+                foreach (var order in readyOrders) knownReadyIds.Add(order.Id);
+                allOrders = res.Data;
+                firstLoadComplete = true;
+            }
+            else if (allOrders.Count == 0)
+            {
+                loadError = res.IsNetworkError
+                    ? "لا يوجد اتصال بالسيرفر. اتصل بالإنترنت ثم اضغط إعادة المحاولة."
+                    : res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر تحميل طلبات التوصيل";
+            }
+            else
+            {
+                Pos.ShowToast("تعذر تحديث الطلبات؛ عرضنا آخر بيانات تم تحميلها.", "warning");
+            }
         }
-        else
-            loadError = res.Problem?.Title ?? "تعذر تحميل طلبات التوصيل";
+        catch
+        {
+            if (allOrders.Count == 0) loadError = "حصل خطأ أثناء الاتصال بالسيرفر. اضغط إعادة المحاولة.";
+            else Pos.ShowToast("تعذر تحديث الطلبات؛ لم نحذف البيانات المعروضة.", "warning");
+        }
+        finally
+        {
+            isLoading = false;
+            isRefreshing = false;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     public void Dispose()

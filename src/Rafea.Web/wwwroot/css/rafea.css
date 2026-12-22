@@ -1511,3 +1511,157 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .rf-store-template-mini.compact i { grid-column: 1 / -1; background: var(--rf-accent-ink); }
 .rf-store-template-mini.deals { grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; }
 .rf-store-template-mini.deals i { grid-row: 1 / -1; background: var(--rf-accent-ink); }
+
+/* v18 — native-style motion, dedicated Rafea logo, stock stepper and mobile image picker */
+.rf-brand-logo {
+  position: relative;
+  display: inline-block;
+  width: 136px;
+  aspect-ratio: 672 / 491;
+  flex: 0 0 auto;
+  vertical-align: middle;
+  line-height: 0;
+}
+.rf-brand-logo-layer,
+.rf-brand-ar-mask {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rf-brand-en-light { display: block; }
+.rf-brand-en-dark { display: none; }
+[data-theme="dark"] .rf-brand-en-light { display: none; }
+[data-theme="dark"] .rf-brand-en-dark { display: block; }
+.rf-brand-ar-mask {
+  background-color: var(--rf-accent);
+  -webkit-mask-image: url('/images/rafea-logo-ar-mask.png');
+  mask-image: url('/images/rafea-logo-ar-mask.png');
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  mask-mode: alpha;
+  transition: background-color 240ms cubic-bezier(.2,.8,.2,1);
+}
+.rf-boot-brand { width: 132px; margin: 0 auto 12px; }
+.rf-store-brand { width: 132px; margin-inline: auto; padding: 6px 10px; }
+.rf-login-brand { width: 156px; margin: 4px auto; }
+.rf-login-brand-small { width: 82px; margin-inline: auto; }
+.rf-settings-brand-preview { width: 172px; }
+.rf-storefront-compact-catalog .rf-store-brand { width: 106px; }
+.rf-storefront-deals-first .rf-store-brand .rf-brand-ar-mask { background-color: var(--rf-accent); }
+.rf-storefront-deals-first .rf-store-brand .rf-brand-en-light,
+.rf-storefront-deals-first .rf-store-brand .rf-brand-en-dark { filter: none; }
+
+/* The current balance is informational, not an editable textbox. */
+.rf-readonly-stock {
+  min-height: 76px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid var(--rf-line);
+  border-radius: 12px;
+  background: var(--rf-bg);
+}
+.rf-readonly-stock strong { font-size: 22px; line-height: 1.2; color: var(--rf-ink-1); }
+.rf-readonly-stock span { font-size: 12px; color: var(--rf-ink-2); }
+.rf-readonly-stock small { font-size: 10px; color: var(--rf-ink-3); }
+.rf-item-restock-btn { min-height: 30px; height: 30px; padding-inline: 10px; font-size: 11px; }
+.rf-restock-body { gap: 12px; }
+.rf-restock-balance,
+.rf-restock-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--rf-line);
+  border-radius: 14px;
+  background: var(--rf-bg);
+}
+.rf-restock-balance span,
+.rf-restock-preview span { color: var(--rf-ink-2); font-size: 12px; }
+.rf-restock-balance strong { font-size: 17px; }
+.rf-restock-preview { border-color: color-mix(in srgb, var(--rf-success) 35%, var(--rf-line)); background: var(--rf-success-bg); }
+.rf-restock-preview strong { color: var(--rf-success); font-size: 19px; }
+.rf-restock-chooser { display: flex; flex-direction: column; gap: 9px; }
+.rf-restock-stepper { display: flex; justify-content: center; align-items: center; gap: 18px; }
+.rf-restock-stepper .rf-qty-btn { width: 46px; height: 46px; border-radius: 14px; font-size: 24px; }
+.rf-restock-amount { min-width: 76px; text-align: center; font-size: 30px; font-weight: 800; color: var(--rf-ink-1); }
+.rf-restock-presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
+.rf-restock-presets .rf-chip { min-width: 54px; justify-content: center; }
+.rf-restock-error {
+  display: flex; flex-direction: column; gap: 4px; padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--rf-danger) 34%, var(--rf-line));
+  border-radius: 12px; background: var(--rf-danger-bg); color: var(--rf-danger); font-size: 12px; line-height: 1.55;
+}
+
+/* Camera and gallery are deliberately separate so Android/iOS can offer both sources. */
+.rf-proof-picker {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px; border: 1.5px dashed var(--rf-line); border-radius: 14px; background: var(--rf-surface); text-align: center;
+}
+.rf-proof-picker-actions { width: 100%; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.rf-file-input-hidden {
+  position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important;
+  overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important;
+}
+.rf-proof-source-btn {
+  min-height: 48px; height: auto; padding: 8px 10px; cursor: pointer; text-align: center;
+  text-decoration: none; justify-content: center; gap: 7px;
+}
+.rf-proof-preview { width: 112px; height: 112px; object-fit: cover; border-radius: 14px; border: 1px solid var(--rf-line); }
+.rf-proof-selected { display: flex; flex-direction: column; align-items: center; gap: 5px; max-width: 100%; font-size: 12px; }
+.rf-proof-selected strong { color: var(--rf-success); }
+.rf-proof-selected span { max-width: 100%; overflow-wrap: anywhere; color: var(--rf-ink-2); }
+.rf-proof-selected small,
+.rf-proof-picker small { color: var(--rf-ink-2); font-size: 11px; line-height: 1.45; }
+
+/* Smooth, restrained press/hover feedback across interactive controls. */
+button:not(:disabled),
+a.rf-btn-primary,
+a.rf-btn-secondary,
+label.rf-btn-secondary,
+.rf-store-template-card {
+  transition: transform 190ms cubic-bezier(.2,.8,.2,1),
+              box-shadow 190ms cubic-bezier(.2,.8,.2,1),
+              background-color 190ms cubic-bezier(.2,.8,.2,1),
+              border-color 190ms cubic-bezier(.2,.8,.2,1),
+              color 190ms cubic-bezier(.2,.8,.2,1);
+  transform-origin: center;
+}
+button:not(:disabled):active,
+a.rf-btn-primary:active,
+a.rf-btn-secondary:active,
+label.rf-btn-secondary:active,
+.rf-store-template-card:active {
+  transform: scale(.975);
+  transition-duration: 90ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover,
+  a.rf-btn-primary:hover,
+  a.rf-btn-secondary:hover,
+  label.rf-btn-secondary:hover,
+  .rf-store-template-card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(10, 18, 38, .09);
+  }
+}
+.rf-refresh-control:disabled { opacity: .8; cursor: progress; }
+.rf-refresh-control.is-refreshing .rf-refresh-glyph { animation: rf-refresh-rotate .72s linear infinite; }
+@keyframes rf-refresh-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .rf-refresh-control.is-refreshing .rf-refresh-glyph { animation: none !important; }
+  button:not(:disabled), a.rf-btn-primary, a.rf-btn-secondary, label.rf-btn-secondary { transition: none !important; }
+}
+
+.rf-restock-unit { width:100%; text-align:center; color:var(--rf-ink-2); font-size:11px; }

@@ -454,7 +454,7 @@ public sealed class CustomerOnlineReportService : ICustomerAndPromoService, IOnl
 
         var (mime, ext) = DetectImageMagicBytes(bytes);
         if (mime is null)
-            return AppResult<OnlineOrderDto>.Fail("PROOF_INVALID_TYPE", "نوع الملف غير مدعوم — ارفع صورة JPG أو PNG أو WEBP", 400);
+            return AppResult<OnlineOrderDto>.Fail("PROOF_INVALID_TYPE", "نوع الملف غير مدعوم — ارفع صورة JPG أو PNG أو WEBP أو HEIC/HEIF", 400);
 
         var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (await _db.PaymentProofs.AnyAsync(p => p.FileHash == hash, ct))

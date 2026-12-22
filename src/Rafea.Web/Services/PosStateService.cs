@@ -208,16 +208,13 @@ public sealed class PosStateService
                 if (CachedCatalog.Count == 0)
                     await LoadCatalogCacheAsync(storage);
 
-                var problem = syncRes.Problem;
                 if (CachedCatalog.Count > 0)
                 {
-                    CatalogLoadMessage = syncRes.IsNetworkError
-                        ? "الاتصال مقطوع — بنعرض آخر نسخة محفوظة من الأصناف."
-                        : $"تعذر تحديث الأصناف من السيرفر ({problem?.Status ?? 0}) — بنعرض آخر نسخة محفوظة. {problem?.Title}";
+                    CatalogLoadMessage = $"{DescribeCatalogFailure(syncRes)} بنعرض آخر نسخة محفوظة من الأصناف؛ البيانات المحلية لم تُحذف.";
                 }
                 else
                 {
-                    CatalogLoadMessage = problem?.Title ?? "لم يتم تحميل الأصناف. راجع الاتصال وصلاحيات الحساب ثم اضغط إعادة المحاولة.";
+                    CatalogLoadMessage = DescribeCatalogFailure(syncRes);
                 }
             }
         }
@@ -227,14 +224,36 @@ public sealed class PosStateService
             if (CachedCatalog.Count == 0)
                 await LoadCatalogCacheAsync(storage);
             CatalogLoadMessage = CachedCatalog.Count > 0
-                ? "تعذر الاتصال — بنعرض آخر نسخة محفوظة من الأصناف."
-                : $"تعذر تحميل الأصناف: {ex.Message}";
+                ? "حصل خطأ أثناء تحديث الأصناف؛ بنعرض آخر نسخة محفوظة ولم نحذفها. راجع الاتصال والسيرفر ثم أعد المحاولة."
+                : "حصل خطأ أثناء تحميل الأصناف. راجع الاتصال وصلاحية items.view وإعدادات API ثم أعد المحاولة.";
         }
         finally
         {
             IsCatalogRefreshing = false;
             Notify();
         }
+    }
+
+    private static string DescribeCatalogFailure(ApiCallResult<CatalogSyncDto> result)
+    {
+        if (result.IsNetworkError)
+            return "لا يوجد اتصال بالسيرفر. اتصل بالإنترنت أو افتح التطبيق على نفس شبكة المحل ثم أعد المحاولة.";
+
+        var problem = result.Problem;
+        if (problem is null)
+            return "لم يصل رد مفهوم من السيرفر. أعد المحاولة، وإذا تكرر العطل راجع سجل السيرفر.";
+
+        return problem.Status switch
+        {
+            401 => "انتهت جلسة الدخول أو رمز الدخول غير صالح. سجّل الخروج ثم الدخول مرة أخرى.",
+            403 => "السيرفر رفض عرض الأصناف (403). راجع صلاحية items.view وربط المستخدم بالمحل والفرع.",
+            404 => "مسار مزامنة الأصناف غير موجود (404). راجع عنوان API وإصدار السيرفر المنشور.",
+            429 => "طلبات كثيرة في وقت قصير (429). انتظر قليلًا ثم أعد المحاولة.",
+            >= 500 => $"السيرفر واجه خطأ داخلي ({problem.Status}). راجع سجل API لمعرفة السبب.",
+            _ => string.IsNullOrWhiteSpace(problem.Detail)
+                ? $"تعذر تحميل الأصناف ({problem.Status}) — {problem.Title} [{problem.Code}]."
+                : $"تعذر تحميل الأصناف ({problem.Status}) — {problem.Detail} [{problem.Code}]."
+        };
     }
 
     public async Task RefreshBrandingAsync()

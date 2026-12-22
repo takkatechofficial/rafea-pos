@@ -1,6 +1,8 @@
 @page "/items"
+@implements IDisposable
 @inject RafeaApiClient Api
 @inject PosStateService Pos
+@inject NavigationManager Nav
 
 <header class="rf-topbar">
     <div class="rf-topbar-start">
@@ -23,7 +25,7 @@
 
 <div style="padding:0 16px 12px">
     <input class="rf-input-search" type="search" placeholder="ابحث بالاسم العربي أو الإنجليزي أو الباركود..."
-           @bind="searchQuery" @bind:event="oninput" @bind:after="LoadItemsAsync" />
+           value="@searchQuery" @oninput="OnSearchInput" />
 </div>
 
 @if (isLoading)
@@ -84,11 +86,15 @@ else
                         }
                     </div>
                 </div>
-                <div style="text-align:end;flex-shrink:0">
+                <div style="text-align:end;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:4px">
                     <div class="num" style="font-size:17px;font-weight:700">@MoneyHelper.FormatNumber(item.Prices.RetailPiasters)</div>
                     <div style="font-size:11px;font-weight:600;color:@(item.StockQuantity <= 0 ? "var(--rf-danger)" : item.StockQuantity <= item.ReorderLevel ? "var(--rf-warning)" : "var(--rf-success)")">
                         @(item.StockQuantity <= 0 ? "خلص" : $"{MoneyHelper.FormatQuantity(item.StockQuantity, item.IsWeighed)} {item.BaseUnit}")
                     </div>
+                    @if (CanAdjustStock && item.StockQuantity <= item.ReorderLevel)
+                    {
+                        <button type="button" class="rf-chip active rf-item-restock-btn" @onclick="() => OpenStockForItem(item.Id)" @onclick:stopPropagation="true">زود كمية</button>
+                    }
                 </div>
             </div>
         }
@@ -221,8 +227,20 @@ else
                         else
                         {
                             <div class="rf-field">
-                                <label class="rf-label">الرصيد الحالي (للقراءة فقط)</label>
-                                <input class="rf-input num" style="text-align:right" readonly value="@MoneyHelper.FormatQuantity(editingItem.StockQuantity, editingItem.IsWeighed)" />
+                                <label class="rf-label">الرصيد الحالي</label>
+                                <div class="rf-readonly-stock" role="status">
+                                    <strong class="num">@MoneyHelper.FormatQuantity(editingItem.StockQuantity, editingItem.IsWeighed)</strong>
+                                    <span>@editingItem.BaseUnit</span>
+                                    <small>عرض فقط — لا يتم تعديل الرصيد من شاشة بيانات الصنف</small>
+                                </div>
+                                @if (CanAdjustStock)
+                                {
+                                    <button type="button" class="rf-btn-primary rf-btn-full" @onclick="() => OpenStockForItem(editingItem.Id)">زود كمية للمخزون</button>
+                                }
+                                else
+                                {
+                                    <div class="rf-empty-desc">زيادة المخزون متاحة للمدير أو لمن لديه صلاحية stock.adjust.</div>
+                                }
                             </div>
                         }
                     </div>
@@ -273,6 +291,8 @@ else
     private string activeFilter = "all";
     private bool isLoading = true;
     private string? errorMessage;
+    private CancellationTokenSource? searchDebounceCts;
+    private bool CanAdjustStock => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || Pos.HasPermission("stock.adjust");
 
     // Form state
     private bool showItemForm;
@@ -307,29 +327,67 @@ else
 
     private async Task SetFilter(string filter)
     {
+        searchDebounceCts?.Cancel();
         activeFilter = filter;
         await LoadItemsAsync();
+    }
+
+    private async Task OnSearchInput(ChangeEventArgs e)
+    {
+        searchQuery = e.Value?.ToString() ?? string.Empty;
+        searchDebounceCts?.Cancel();
+        searchDebounceCts?.Dispose();
+        searchDebounceCts = new CancellationTokenSource();
+        var token = searchDebounceCts.Token;
+        try
+        {
+            await Task.Delay(320, token);
+            await LoadItemsAsync();
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async Task LoadItemsAsync()
     {
         isLoading = true;
         errorMessage = null;
-        var res = await Api.GetItemsAsync(
-            search: string.IsNullOrWhiteSpace(searchQuery) ? null : searchQuery,
-            filter: activeFilter == "all" ? null : activeFilter,
-            page: 1,
-            pageSize: 60);
+        try
+        {
+            var res = await Api.GetItemsAsync(
+                search: string.IsNullOrWhiteSpace(searchQuery) ? null : searchQuery,
+                filter: activeFilter == "all" ? null : activeFilter,
+                page: 1,
+                pageSize: 60);
 
-        isLoading = false;
-        if (res.Ok && res.Data is not null)
-        {
-            items = res.Data.Items;
-            totalCount = res.Data.Total;
+            if (res.Ok && res.Data is not null)
+            {
+                items = res.Data.Items;
+                totalCount = res.Data.Total;
+            }
+            else if (res.IsNetworkError)
+            {
+                errorMessage = "الاتصال بالسيرفر غير متاح. راجع الإنترنت واضغط جرّب تاني.";
+            }
+            else if (res.Problem?.Status == 401)
+            {
+                errorMessage = "انتهت جلسة الدخول. سجّل الدخول مرة أخرى.";
+            }
+            else if (res.Problem?.Status == 403)
+            {
+                errorMessage = "الحساب لا يملك صلاحية عرض الأصناف (items.view). اطلب من المدير تفعيلها.";
+            }
+            else
+            {
+                errorMessage = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر تحميل الأصناف";
+            }
         }
-        else
+        catch
         {
-            errorMessage = res.Problem?.Title ?? "تعذر تحميل الأصناف";
+            errorMessage = "حصل خطأ أثناء تحميل الأصناف. راجع الاتصال ثم أعد المحاولة.";
+        }
+        finally
+        {
+            isLoading = false;
         }
     }
 
@@ -352,6 +410,12 @@ else
         fOpeningStock = 10;
         fBarcode = string.Empty;
         showItemForm = true;
+    }
+
+    private void OpenStockForItem(Guid itemId)
+    {
+        showItemForm = false;
+        Nav.NavigateTo($"/stock?itemId={itemId}");
     }
 
     private void OpenEditItem(ItemDto item)
@@ -437,6 +501,12 @@ else
         fNewBarcode = string.Empty;
         formError = null;
         Pos.ShowToast("تمت إضافة الباركود", "success");
+    }
+
+    public void Dispose()
+    {
+        searchDebounceCts?.Cancel();
+        searchDebounceCts?.Dispose();
     }
 
     private void GenerateEan13Barcode()
