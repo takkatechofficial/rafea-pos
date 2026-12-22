@@ -2,30 +2,47 @@
   const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
   const toAsciiDigits = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)));
 
-  // 1) Auto-select zero values on focus so typing "10" never becomes "010"
+  // Scientific numeric input behavior:
+  // - Save previous value on focus.
+  // - Clear zero ("0", "0.00") so typing "10" produces "10" (never "010").
+  // - Select non-zero values so typing replaces them immediately.
+  // - On blur, restore previous value if left empty (unless data-allow-empty="true").
   document.addEventListener('focusin', (e) => {
     const el = e.target;
     if (!(el instanceof HTMLInputElement)) return;
     const isNum = el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal';
     if (!isNum) return;
     const v = (el.value || '').trim();
+    el.dataset.prevVal = v;
     if (v === '0' || v === '0.0' || v === '0.00') {
+      if (!el.placeholder) el.placeholder = v;
+      el.value = '';
+    } else if (v !== '') {
       requestAnimationFrame(() => {
         try { el.select(); } catch (_) {}
       });
     }
   });
 
-  // 2) Normalize Arabic digits & strip non-digits on strict numeric/phone fields
+  document.addEventListener('blur', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    const isNum = el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal';
+    if (!isNum || el.dataset.allowEmpty === 'true') return;
+    if ((el.value || '').trim() === '' && el.dataset.prevVal !== undefined && el.dataset.prevVal !== '') {
+      el.value = el.dataset.prevVal;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }, true);
+
   document.addEventListener('input', (e) => {
     const el = e.target;
     if (!(el instanceof HTMLInputElement)) return;
     if (el.type === 'tel' || el.inputMode === 'numeric') {
       const cleaned = toAsciiDigits(el.value).replace(/[^0-9]/g, '');
       if (cleaned !== el.value) {
-        const pos = el.selectionStart;
         el.value = cleaned;
-        try { if (pos !== null) el.setSelectionRange(cleaned.length, cleaned.length); } catch (_) {}
+        try { el.setSelectionRange(cleaned.length, cleaned.length); } catch (_) {}
       }
     } else if (el.inputMode === 'decimal') {
       const cleaned = toAsciiDigits(el.value).replace(/[^0-9.]/g, '');
@@ -33,7 +50,6 @@
     }
   });
 
-  // 3) Global feedback: haptic vibration + soft Web Audio beep
   let audioCtx = null;
   function playTone(kind) {
     try {

@@ -158,6 +158,9 @@ public sealed class RafeaApiClient
     public async Task<ApiCallResult<List<ItemBatchDto>>> GetBatchesAsync(bool expiringOnly = false)
         => await GetAsync<List<ItemBatchDto>>($"api/v1/stock/batches?expiringOnly={expiringOnly}");
 
+    public async Task<ApiCallResult<object>> AdjustStockAsync(AdjustStockRequest req)
+        => await SendAsync<object>(HttpMethod.Post, "api/v1/stock/adjust", req);
+
     public async Task<ApiCallResult<object>> RecordWastageAsync(CreateWastageRequest req)
         => await SendAsync<object>(HttpMethod.Post, "api/v1/stock/wastage", req);
 

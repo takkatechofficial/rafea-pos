@@ -38,9 +38,12 @@
                         <div class="rf-cart-name">@s.ItemNameAr</div>
                         <div class="rf-cart-meta">حد الطلب: <bdi class="num">@s.ReorderLevel</bdi> · محجوز: <bdi class="num">@s.ReservedQuantity</bdi></div>
                     </div>
-                    <div style="text-align:end">
-                        <div class="num" style="font-weight:700;color:@(s.IsLowStock ? "var(--rf-danger)" : "var(--rf-success)")">@s.Quantity @s.BaseUnit</div>
-                        <div style="font-size:11px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(s.CostValuePiasters)</div>
+                    <div style="display:flex;align-items:center;gap:8px">
+                        <div style="text-align:end">
+                            <div class="num" style="font-weight:700;color:@(s.IsLowStock ? "var(--rf-danger)" : "var(--rf-success)")">@s.Quantity @s.BaseUnit</div>
+                            <div style="font-size:11px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(s.CostValuePiasters)</div>
+                        </div>
+                        <button type="button" class="rf-chip active" style="white-space:nowrap" @onclick="() => OpenRestock(s)">+ زود مخزون</button>
                     </div>
                 </div>
             }
@@ -107,8 +110,74 @@
     }
 </div>
 
+@if (restockItem is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => restockItem = null">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">زيادة مخزون: @restockItem.ItemNameAr</h2>
+                <button class="rf-icon-btn" @onclick="() => restockItem = null" aria-label="إغلاق"><RafeaIcon Name="x" /></button>
+            </div>
+            <div class="rf-sheet-body" style="gap:10px">
+                <div class="rf-badge info" style="justify-content:center">الرصيد الحالي: <bdi class="num">@restockItem.Quantity @restockItem.BaseUnit</bdi></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center">
+                    <button type="button" class="rf-chip" @onclick="() => restockQty = 5">+5</button>
+                    <button type="button" class="rf-chip" @onclick="() => restockQty = 10">+10</button>
+                    <button type="button" class="rf-chip" @onclick="() => restockQty = 25">+25</button>
+                    <button type="button" class="rf-chip" @onclick="() => restockQty = 50">+50</button>
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">الكمية المراد إضافتها (@restockItem.BaseUnit)</label>
+                    <input class="rf-input num" type="number" step="0.25" inputmode="decimal" @bind="restockQty" />
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">ملاحظة (اختياري)</label>
+                    <input class="rf-input" placeholder="توريد جديد / جرد" @bind="restockNote" />
+                </div>
+            </div>
+            <div class="rf-sheet-footer" style="gap:8px">
+                <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="() => restockItem = null">إلغاء</button>
+                <button type="button" class="rf-btn-primary" style="flex:2" disabled="@(isRestocking || restockQty <= 0)" @onclick="ConfirmRestockAsync">
+                    @(isRestocking ? "جاري الحفظ..." : "حفظ وزيادة المخزون")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private string tab = "levels";
+    private StockLevelDto? restockItem;
+    private decimal restockQty = 10;
+    private string restockNote = "توريد سريع";
+    private bool isRestocking;
+
+    private void OpenRestock(StockLevelDto item)
+    {
+        restockItem = item;
+        restockQty = 10;
+        restockNote = "توريد سريع";
+    }
+
+    private async Task ConfirmRestockAsync()
+    {
+        if (restockItem is null || restockQty <= 0) return;
+        isRestocking = true;
+        var res = await Api.AdjustStockAsync(new AdjustStockRequest(restockItem.ItemId, restockQty, "Restock", restockNote));
+        isRestocking = false;
+        if (res.Ok)
+        {
+            Pos.ShowToast($"تمت إضافة {restockQty} {restockItem.BaseUnit} إلى {restockItem.ItemNameAr}", "success");
+            restockItem = null;
+            await LoadTab(tab);
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر زيادة المخزون — تأكد من الصلاحية", "danger");
+        }
+    }
+
     private List<StockLevelDto> levels = new();
     private List<ItemBatchDto> batches = new();
     private List<StockMovementDto> movements = new();

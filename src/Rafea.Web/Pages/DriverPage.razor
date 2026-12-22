@@ -166,7 +166,7 @@
                 </div>
 
                 <!-- Primary Status Action -->
-                @if (o.Status == "Ready")
+                @if (o.Status is "Paid" or "Ready")
                 {
                     <button class="rf-btn-primary rf-btn-full" disabled="@(busyOrderId == o.Id)" @onclick='() => UpdateStatusAsync(o.Id, "OutForDelivery")'>
                         <RafeaIcon Name="truck" CssClass="rf-icon-sm" />
@@ -193,19 +193,19 @@
     private Guid? busyOrderId;
 
     private List<OnlineOrderDto> DeliveryOrders => allOrders
-        .Where(o => o.Status is "Ready" or "OutForDelivery" or "Delivered")
+        .Where(o => o.Status is "Paid" or "Ready" or "OutForDelivery" or "Delivered")
         .ToList();
 
-    private int ReadyCount => DeliveryOrders.Count(o => o.Status == "Ready");
+    private int ReadyCount => DeliveryOrders.Count(o => o.Status is "Paid" or "Ready");
     private int ActiveCount => DeliveryOrders.Count(o => o.Status == "OutForDelivery");
     private int DeliveredCount => DeliveryOrders.Count(o => o.Status == "Delivered");
 
     private List<OnlineOrderDto> FilteredOrders => activeTab switch
     {
-        "Ready" => DeliveryOrders.Where(o => o.Status == "Ready").ToList(),
+        "Ready" => DeliveryOrders.Where(o => o.Status is "Paid" or "Ready").ToList(),
         "OutForDelivery" => DeliveryOrders.Where(o => o.Status == "OutForDelivery").ToList(),
         "Delivered" => DeliveryOrders.Where(o => o.Status == "Delivered").ToList(),
-        _ => DeliveryOrders.Where(o => o.Status is "Ready" or "OutForDelivery").ToList()
+        _ => DeliveryOrders.Where(o => o.Status is "Paid" or "Ready" or "OutForDelivery").ToList()
     };
 
     protected override async Task OnInitializedAsync() => await LoadOrdersAsync();

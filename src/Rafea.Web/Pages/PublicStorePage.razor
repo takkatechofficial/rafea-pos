@@ -30,7 +30,7 @@
     <a href="offers" class="rf-chip" style="text-decoration:none">العروض والخصومات</a>
     <a href="track" class="rf-chip" style="text-decoration:none">تتبّع طلب</a>
     <a href="my-orders" class="rf-chip" style="text-decoration:none">مشترياتي وطلبات الأسبوع</a>
-    <a href="login" class="rf-chip" style="text-decoration:none;margin-inline-start:auto">دخول الموظفين</a>
+    <a href="login" class="rf-chip" style="text-decoration:none;margin-inline-start:auto;font-weight:700">Log In</a>
 </div>
 <div class="rf-page-pad">
     @if (isLoading)
@@ -148,17 +148,16 @@
     }
     else if (store is not null)
     {
-        <div class="rf-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px">
-            <div style="display:flex;align-items:center;gap:10px;min-width:0">
-                <RafeaIcon Name="truck" />
-                <div style="min-width:0">
-                    <div style="font-weight:700;font-size:14px">توصيل سريع أو استلام من الفرع</div>
-                    <div style="font-size:12px;color:var(--rf-ink-2)">التحويل على <bdi class="num">@(store.TransferNumber)</bdi></div>
-                </div>
+        <div class="rf-hero-apple">
+            <span class="rf-logo-tint" role="img" aria-label="الرافع"></span>
+            <h2 style="margin:0;font-size:20px;font-weight:800;letter-spacing:-0.01em">@(store.StoreName)</h2>
+            <p style="margin:0;font-size:13px;color:var(--rf-ink-2)">كل احتياجات بيتك طازجة · توصيل سريع لباب البيت أو استلام من الفرع</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
+                <button type="button" class="rf-chip active" @onclick="AddDemoSampleCart">سلة ديمو سريعة</button>
+                <a href="offers" class="rf-chip" style="text-decoration:none">العروض اليومية</a>
+                <a href="login" class="rf-chip" style="text-decoration:none">Log In</a>
             </div>
-            <button type="button" class="rf-chip active" @onclick="AddDemoSampleCart">
-                <span>سلة ديمو سريعة</span>
-            </button>
+            <div style="font-size:11px;color:var(--rf-ink-2)">التحويل / المحفظة: <bdi class="num" style="font-weight:700">@(store.TransferNumber)</bdi></div>
         </div>
 
         <div style="position:relative">
@@ -190,7 +189,7 @@
             @foreach (var item in FilteredItems.Take(60))
             {
                 var qty = cart.GetValueOrDefault(item.Id);
-                <div class="rf-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
+                <div class="rf-card rf-store-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
                     <div style="position:relative">
                         @if (!string.IsNullOrEmpty(item.ImageUrl))
                         {
@@ -205,6 +204,12 @@
                         <span class="rf-badge neutral" style="position:absolute;top:6px;inset-inline-start:6px">@item.CategoryNameAr</span>
                     </div>
                     <div style="font-size:14px;font-weight:600;min-height:40px;line-height:1.35">@item.NameAr</div>
+                    @if (item.IsWeighed)
+                    {
+                        <button type="button" class="rf-chip" style="width:100%;justify-content:center;font-size:11px" @onclick="() => OpenWeightCalc(item)">
+                            احسب ربع / تلت / مبلغ
+                        </button>
+                    }
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
                         <span class="num" style="font-size:16px;font-weight:700">@MoneyHelper.FormatEgp(item.Prices.RetailPiasters)</span>
                         @if (qty > 0)
@@ -338,10 +343,83 @@
     </div>
 }
 
+@if (weightItem is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => weightItem = null">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">حاسبة الوزن — @weightItem.NameAr</h2>
+                <button class="rf-icon-btn" @onclick="() => weightItem = null" aria-label="إغلاق"><RafeaIcon Name="x" /></button>
+            </div>
+            <div class="rf-sheet-body" style="gap:10px">
+                <div class="rf-badge info" style="justify-content:center">سعر الكيلو: <bdi class="num">@MoneyHelper.FormatEgp(weightItem.Prices.RetailPiasters)</bdi></div>
+                <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(250)">ربع كيلو (250جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.25m))</button>
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(333)">تلت كيلو (333جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.333m))</button>
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(500)">نص كيلو (500جم) · @MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * 0.50m))</button>
+                    <button type="button" class="rf-btn-secondary" @onclick="() => SetWeightGrams(1000)">كيلو (1000جم) · @MoneyHelper.FormatEgp(weightItem.Prices.RetailPiasters)</button>
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">أو اكتب مبلغ معين (ج.م)</label>
+                    <input class="rf-input num" type="number" step="5" inputmode="decimal" value="@weightCustomEgp" @oninput="OnWeightAmountInput" placeholder="مثلاً 50" />
+                </div>
+                <div class="rf-card" style="text-align:center">
+                    <div style="font-size:12px;color:var(--rf-ink-2)">الوزن: <strong class="num">@weightGrams جم</strong></div>
+                    <div style="font-size:20px;font-weight:800;color:var(--rf-accent-ink)" class="num">@MoneyHelper.FormatEgp((long)Math.Round(weightItem.Prices.RetailPiasters * (weightGrams / 1000m)))</div>
+                </div>
+            </div>
+            <div class="rf-sheet-footer">
+                <button type="button" class="rf-btn-primary rf-btn-full" @onclick="AddWeightItemToCart">أضف للسلة</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     [Parameter] public string? TrackToken { get; set; }
 
     private PublicStoreDto? store;
+    private ItemDto? weightItem;
+    private int weightGrams = 250;
+    private decimal weightCustomEgp;
+
+    private void OpenWeightCalc(ItemDto item)
+    {
+        weightItem = item;
+        weightGrams = 250;
+        weightCustomEgp = Math.Round((item.Prices.RetailPiasters / 100m) * 0.25m, 2);
+    }
+
+    private void SetWeightGrams(int grams)
+    {
+        weightGrams = grams;
+        if (weightItem is not null)
+            weightCustomEgp = Math.Round((weightItem.Prices.RetailPiasters / 100m) * (grams / 1000m), 2);
+    }
+
+    private void OnWeightAmountInput(ChangeEventArgs e)
+    {
+        if (weightItem is null || weightItem.Prices.RetailPiasters <= 0) return;
+        if (decimal.TryParse(e.Value?.ToString(), out var egp) && egp > 0)
+        {
+            weightCustomEgp = egp;
+            var kiloPrice = weightItem.Prices.RetailPiasters / 100m;
+            weightGrams = (int)Math.Max(10, Math.Round((egp / kiloPrice) * 1000m));
+        }
+    }
+
+    private void AddWeightItemToCart()
+    {
+        if (weightItem is null) return;
+        cart[weightItem.Id] = cart.GetValueOrDefault(weightItem.Id) + 1;
+        notes = string.IsNullOrWhiteSpace(notes)
+            ? $"{weightItem.NameAr}: {weightGrams} جم"
+            : $"{notes} | {weightItem.NameAr}: {weightGrams} جم";
+        Pos.ShowToast($"تمت إضافة {weightItem.NameAr} ({weightGrams} جم) للسلة", "success");
+        weightItem = null;
+    }
+
     private OnlineOrderDto? trackedOrder;
     private bool isLoading = true;
     private bool showCart;

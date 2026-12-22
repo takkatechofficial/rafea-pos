@@ -505,7 +505,7 @@
                 {
                     <div class="rf-field">
                         <label class="rf-label">المبلغ المستلم (ج.م)</label>
-                        <input class="rf-input num" style="font-size:22px;font-weight:700;text-align:center" inputmode="decimal" @bind="receivedText" @bind:event="oninput" />
+                        <input class="rf-input num" style="font-size:22px;font-weight:700;text-align:center" inputmode="decimal" placeholder="0.00" data-allow-empty="true" @bind="receivedText" @bind:event="oninput" />
                     </div>
 
                     <div class="rf-quick-amounts">
@@ -541,9 +541,39 @@
             <div class="rf-sheet-footer">
                 <button class="rf-btn-primary rf-btn-full"
                         disabled="@(isSubmittingSale || (payMethod == "cash" && ReceivedPiasters < Pos.TotalPiasters))"
-                        @onclick="ConfirmSale">
+                        @onclick="AskConfirmSale">
                     @(isSubmittingSale ? "جاري الحفظ..." : "تأكيد الدفع وإتمام البيع")
                 </button>
+            </div>
+        </div>
+    </div>
+}
+
+
+<!-- ========== CONFIRM PAY MODAL ========== -->
+@if (showConfirmPay)
+{
+    <div class="rf-sheet-backdrop" style="z-index:120" @onclick="() => showConfirmPay = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">تأكيد إتمام الفاتورة</h2>
+                <button class="rf-icon-btn" @onclick="() => showConfirmPay = false" aria-label="إغلاق"><RafeaIcon Name="x" /></button>
+            </div>
+            <div class="rf-sheet-body" style="gap:10px">
+                <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                    <div style="display:flex;justify-content:space-between"><span>طريقة الدفع</span><strong>@(payMethod == "cash" ? "نقدي" : payMethod == "card" ? "بطاقة" : payMethod == "wallet" ? "محفظة إلكترونية" : "آجل")</strong></div>
+                    <div style="display:flex;justify-content:space-between"><span>الإجمالي</span><strong class="num">@MoneyHelper.FormatEgp(Pos.TotalPiasters)</strong></div>
+                    @if (payMethod == "cash")
+                    {
+                        <div style="display:flex;justify-content:space-between"><span>المبلغ المستلم</span><strong class="num">@MoneyHelper.FormatEgp(ReceivedPiasters)</strong></div>
+                        <div style="display:flex;justify-content:space-between;color:var(--rf-success)"><span>الباقي للعميل</span><strong class="num">@MoneyHelper.FormatEgp(Math.Max(0, ReceivedPiasters - Pos.TotalPiasters))</strong></div>
+                    }
+                </div>
+            </div>
+            <div class="rf-sheet-footer" style="gap:8px">
+                <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="() => showConfirmPay = false">مراجعة</button>
+                <button type="button" class="rf-btn-primary" style="flex:2" disabled="@isSubmittingSale" @onclick="ConfirmSaleAndCloseModal">نعم، أتم البيع</button>
             </div>
         </div>
     </div>
@@ -748,6 +778,7 @@
 
     // Payment state
     private bool showPaymentSheet;
+    private bool showConfirmPay;
     private string payMethod = "cash";
     private string receivedText = string.Empty;
     private bool isSubmittingSale;
@@ -1139,7 +1170,7 @@
     private async Task OpenPaymentSheet()
     {
         payMethod = "cash";
-        receivedText = MoneyHelper.FormatNumber(Pos.TotalPiasters);
+        receivedText = string.Empty;
         changeCheck = null;
         showPaymentSheet = true;
 
@@ -1148,6 +1179,23 @@
             var chk = await Api.CheckChangeAsync(Pos.CurrentShift.Id, Pos.TotalPiasters);
             if (chk.Ok) changeCheck = chk.Data;
         }
+    }
+
+
+    private void AskConfirmSale()
+    {
+        if (payMethod == "cash" && ReceivedPiasters < Pos.TotalPiasters)
+        {
+            Pos.ShowToast("اكتب المبلغ المستلم الأول (أكبر من أو يساوي الإجمالي)", "warning");
+            return;
+        }
+        showConfirmPay = true;
+    }
+
+    private async Task ConfirmSaleAndCloseModal()
+    {
+        showConfirmPay = false;
+        await ConfirmSale();
     }
 
     private void SetPayMethod(string method)
