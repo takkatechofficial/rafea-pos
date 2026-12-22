@@ -400,28 +400,8 @@ else
 
             var res = await Api.CreateItemAsync(req);
             isSaving = false;
-            if (res.IsNetworkError)
-            {
-                try
-                {
-                    await Pos.EnqueueOfflineItemAsync(req);
-                    Pos.ShowToast("تم حفظ الصنف محليًا وهيتزامن لما النت يرجع", "warning");
-                }
-                catch (Exception ex)
-                {
-                    formError = $"تعذر حفظ الصنف محليًا: {ex.Message}";
-                    return;
-                }
-            }
-            else if (!res.Ok)
-            {
-                formError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر الحفظ";
-                return;
-            }
-            else
-            {
-                Pos.ShowToast("تم إنشاء الصنف بنجاح", "success");
-            }
+            if (!res.Ok) { formError = res.Problem?.Detail ?? res.Problem?.Title ?? "تعذر الحفظ"; return; }
+            Pos.ShowToast("تم إنشاء الصنف بنجاح", "success");
         }
         else
         {

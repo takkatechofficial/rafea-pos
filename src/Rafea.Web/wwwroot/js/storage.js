@@ -1,6 +1,6 @@
 // Durable IndexedDB + localStorage helper for catalog cache, offline outbox (v2), and recent phones
 const DB_NAME = 'rafea_pos_db';
-const DB_VER = 3;
+const DB_VER = 2;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -24,10 +24,6 @@ function openDb() {
         if (!store.indexNames.contains('status')) {
           store.createIndex('status', 'status', { unique: false });
         }
-      }
-      if (!db.objectStoreNames.contains('items_outbox')) {
-        const istore = db.createObjectStore('items_outbox', { keyPath: 'idempotencyKey' });
-        istore.createIndex('status', 'status', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -126,67 +122,6 @@ export async function removeOutbox(idempotencyKey) {
   await new Promise((res, rej) => {
     const tx = db.transaction('outbox', 'readwrite');
     tx.objectStore('outbox').delete(idempotencyKey);
-    tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error);
-  });
-}
-
-export async function enqueueItemOutbox(idempotencyKey, payloadJson) {
-  const db = await openDb();
-  const record = {
-    idempotencyKey,
-    payloadJson,
-    status: 'Pending',
-    errorCode: null,
-    errorMessage: null,
-    attempts: 0,
-    createdAt: Date.now(),
-    lastAttemptAt: null
-  };
-  await new Promise((res, rej) => {
-    const tx = db.transaction('items_outbox', 'readwrite');
-    tx.objectStore('items_outbox').put(record);
-    tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error || new Error('فشل حفظ الصنف محليًا'));
-    tx.onabort = () => rej(tx.error || new Error('تم إلغاء حفظ الصنف محليًا'));
-  });
-  return record;
-}
-
-export async function getItemOutboxAll() {
-  try {
-    const db = await openDb();
-    return await new Promise((res) => {
-      const tx = db.transaction('items_outbox', 'readonly');
-      const r = tx.objectStore('items_outbox').getAll();
-      r.onsuccess = () => res(r.result || []);
-      r.onerror = () => res([]);
-    });
-  } catch { return []; }
-}
-
-export async function updateItemOutbox(idempotencyKey, patch) {
-  const db = await openDb();
-  await new Promise((res, rej) => {
-    const tx = db.transaction('items_outbox', 'readwrite');
-    const store = tx.objectStore('items_outbox');
-    const getReq = store.get(idempotencyKey);
-    getReq.onsuccess = () => {
-      const existing = getReq.result;
-      if (!existing) { res(); return; }
-      store.put({ ...existing, ...patch });
-    };
-    getReq.onerror = () => rej(getReq.error);
-    tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error);
-  });
-}
-
-export async function removeItemOutbox(idempotencyKey) {
-  const db = await openDb();
-  await new Promise((res, rej) => {
-    const tx = db.transaction('items_outbox', 'readwrite');
-    tx.objectStore('items_outbox').delete(idempotencyKey);
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
   });

@@ -9,6 +9,9 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app/api
 COPY --from=build /app/api .
 COPY --from=build /app/Rafea.Web/bin/Release/net8.0/publish /app/Rafea.Web/bin/Release/net8.0/publish
+COPY --from=build /src/seed /app/seed
 ENV ASPNETCORE_ENVIRONMENT=Production
+ENV Seed__Directory=/app/seed/rafea-seed
+ENV Seed__EnableDemoUsers=true
 EXPOSE 8080
 CMD sh -c "ASPNETCORE_URLS=http://0.0.0.0:${PORT:-8080} dotnet Rafea.Api.dll"

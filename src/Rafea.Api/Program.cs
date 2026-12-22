@@ -211,7 +211,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<RafeaDbContext>();
     var seedDir = app.Configuration["Seed:Directory"];
-    var includeDemoUsers = app.Configuration.GetValue("Seed:EnableDemoUsers", app.Environment.IsDevelopment());
+    var includeDemoUsers = app.Configuration.GetValue("Seed:EnableDemoUsers", true);
     await SeedDataLoader.EnsureSeededAsync(
         db,
         seedDir,

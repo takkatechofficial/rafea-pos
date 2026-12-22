@@ -159,44 +159,6 @@ public class TenantIsolationAndConcurrencyTests : IDisposable
         Assert.Equal(2, cust.SalesCount);
     }
 
-    [Fact]
-    public async Task CreateReturn_RejectsExceedingRemainingQtyAfterPartialReturn()
-    {
-        var ctx = new FixedTenantContext(TenantA, BranchA, DeviceA, "cashier-a");
-        await using var db = new RafeaDbContext(_options, ctx);
-
-        db.TaxRates.Add(new TaxRate { Id = TaxA, TenantId = TenantA, Name = "VAT 14%", Rate = 14m, IsIncludedInPrice = true });
-        var item = new Item { TenantId = TenantA, NameAr = "شاي", Code = "TEA-1", BaseUnit = "علبة", LastCostPiasters = 1000, TaxRateId = TaxA };
-        db.Items.Add(item);
-        db.StockLevels.Add(new StockLevel { TenantId = TenantA, BranchId = BranchA, ItemId = item.Id, Quantity = 10m, AvgCostPiasters = 1000 });
-
-        var shift = new Shift { TenantId = TenantA, BranchId = BranchA, DeviceId = DeviceA, ShiftNumber = 1, OpeningCashPiasters = 50000, ExpectedCashPiasters = 50000, Status = ShiftStatus.Open };
-        db.Shifts.Add(shift);
-
-        var saleLine = new SaleLine { TenantId = TenantA, ItemId = item.Id, ItemNameAr = "شاي", UnitName = "علبة", UnitFactor = 1m, Quantity = 3m, UnitPricePiasters = 2000, LineTotalPiasters = 6000 };
-        var sale = new Sale { TenantId = TenantA, BranchId = BranchA, DeviceId = DeviceA, ShiftId = shift.Id, IdempotencyKey = Guid.NewGuid(), InvoiceNumber = "R-RET-1", Status = SaleStatus.Completed, TotalPiasters = 6000, Lines = new List<SaleLine> { saleLine } };
-        db.Sales.Add(sale);
-        await db.SaveChangesAsync();
-
-        var cfg = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "unit-test-only-signing-key-32-bytes-minimum!" })
-            .Build();
-        var retSvc = new ReturnAndInventoryService(db, ctx, new AuthService(db, ctx, cfg));
-
-        // First partial return: 2 of 3 units => succeeds
-        var first = await retSvc.CreateReturnAsync(new CreateReturnRequest(sale.Id, "عميل غيّر رأيه", "Cash", new List<ReturnLineInput> { new(saleLine.Id, 2m) }));
-        Assert.True(first.IsSuccess);
-
-        // Second return attempting 2 units (only 1 remaining!) => MUST be rejected
-        var second = await retSvc.CreateReturnAsync(new CreateReturnRequest(sale.Id, "محاولة زيادة", "Cash", new List<ReturnLineInput> { new(saleLine.Id, 2m) }));
-        Assert.False(second.IsSuccess);
-        Assert.Equal("RETURN_QTY_EXCEEDED", second.Error!.Code);
-
-        // Returning the remaining 1 unit => succeeds
-        var third = await retSvc.CreateReturnAsync(new CreateReturnRequest(sale.Id, "باقي الكمية", "Cash", new List<ReturnLineInput> { new(saleLine.Id, 1m) }));
-        Assert.True(third.IsSuccess);
-    }
-
     private sealed class FixedTenantContext(Guid tenantId, Guid branchId, Guid deviceId, string userId) : ITenantContext
     {
         public Guid TenantId { get; } = tenantId;

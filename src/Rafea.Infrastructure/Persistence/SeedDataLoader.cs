@@ -44,6 +44,13 @@ public static class SeedDataLoader
         if (await db.Tenants.AnyAsync())
         {
             await SyncRolesAndPermissionsAsync(db, RafeaConstants.DemoTenantId, includeDemoUsers);
+            if (includeDemoUsers)
+            {
+                var demoPhones = new[] { "01000000001", "01000000002", "01000000003", "01000000004", "01013818318" };
+                var disabledDemos = await db.Users.Where(u => demoPhones.Contains(u.Phone) && !u.IsActive).ToListAsync();
+                foreach (var du in disabledDemos)
+                    du.IsActive = true;
+            }
             if (!includeDemoUsers)
             {
                 await DisableDemoAccountsAsync(db);

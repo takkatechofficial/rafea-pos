@@ -50,7 +50,6 @@ public sealed class PosStateService
     public bool IsOffline { get; private set; }
     public int PendingOutboxCount { get; private set; }
     public int RejectedOutboxCount { get; private set; }
-    public int PendingItemsOutboxCount { get; private set; }
     public List<OutboxEntryView> OutboxEntries { get; private set; } = new();
     public List<string> RecentPhones { get; private set; } = new();
     public LoginResponseDto? CurrentSession { get; private set; }
@@ -508,81 +507,12 @@ public sealed class PosStateService
         await ReloadOutboxAsync();
     }
 
-    public async Task EnqueueOfflineItemAsync(CreateItemRequest req)
-    {
-        var storage = await GetStorageAsync();
-        if (storage is null)
-            throw new InvalidOperationException("وحدة التخزين المحلي غير متاحة");
-        var key = Guid.NewGuid().ToString();
-        var json = JsonSerializer.Serialize(req, JsonOpts);
-        await storage.InvokeVoidAsync("enqueueItemOutbox", key, json);
-        PendingItemsOutboxCount++;
-        Notify();
-    }
-
-    public async Task TrySyncItemOutboxAsync()
-    {
-        var storage = await GetStorageAsync();
-        if (storage is null) return;
-        var items = await storage.InvokeAsync<JsonElement[]>("getItemOutboxAll");
-        if (items is null || items.Length == 0)
-        {
-            PendingItemsOutboxCount = 0;
-            Notify();
-            return;
-        }
-
-        int pending = 0;
-        int synced = 0;
-        foreach (var item in items)
-        {
-            var status = item.TryGetProperty("status", out var sp) ? sp.GetString() ?? "Pending" : "Pending";
-            if (status == "Rejected") continue;
-            var key = item.TryGetProperty("idempotencyKey", out var kp) ? kp.GetString() : null;
-            var payload = item.TryGetProperty("payloadJson", out var pp) ? pp.GetString() : null;
-            var attempts = item.TryGetProperty("attempts", out var ap) && ap.TryGetInt32(out var av) ? av : 0;
-            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(payload)) continue;
-
-            var req = JsonSerializer.Deserialize<CreateItemRequest>(payload, JsonOpts);
-            if (req is null) continue;
-
-            var res = await _api.CreateItemAsync(req);
-            if (res.Ok)
-            {
-                await storage.InvokeVoidAsync("removeItemOutbox", key);
-                synced++;
-            }
-            else if (res.IsNetworkError)
-            {
-                pending++;
-                await storage.InvokeVoidAsync("updateItemOutbox", key, new { status = "RetryableError", attempts = attempts + 1, lastAttemptAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
-                break;
-            }
-            else
-            {
-                // Conflict (e.g. 409 duplicate barcode/SKU) -> keep as Rejected, never overwrite silently
-                await storage.InvokeVoidAsync("updateItemOutbox", key, new
-                {
-                    status = "Rejected",
-                    errorCode = res.Problem?.Code ?? "ITEM_SYNC_ERROR",
-                    errorMessage = res.Problem?.Title ?? "تعذر مزامنة الصنف",
-                    attempts = attempts + 1,
-                    lastAttemptAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                });
-            }
-        }
-        PendingItemsOutboxCount = pending;
-        if (synced > 0) ShowToast($"تمت مزامنة {synced} صنف جديد", "success");
-        Notify();
-    }
-
     public async Task TrySyncOutboxAsync()
     {
         if (_syncing) return;
         _syncing = true;
         try
         {
-            await TrySyncItemOutboxAsync();
             var storage = await GetStorageAsync();
             if (storage is null) return;
             var items = await storage.InvokeAsync<JsonElement[]>("getOutboxAll");
