@@ -1,0 +1,19 @@
+@page "/login"
+@inject PosStateService Pos
+@inject NavigationManager Nav
+
+@if (Pos.CurrentSession is null)
+{
+    <LoginView />
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (Pos.CurrentSession is not null)
+        {
+            var isDriverOnly = Pos.CurrentSession.User.RoleName == "Driver";
+            Nav.NavigateTo(isDriverOnly ? "/driver" : "/", replace: true);
+        }
+    }
+}

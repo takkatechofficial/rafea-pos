@@ -1,0 +1,170 @@
+@page "/privacy"
+@page "/terms"
+@page "/refund-policy"
+@page "/cookies"
+@page "/delete-data"
+@inject NavigationManager Nav
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="store" class="rf-icon-btn" aria-label="الرجوع للمتجر">
+            <RafeaIcon Name="back" />
+        </a>
+        <h1 class="rf-topbar-title">@PageTitle</h1>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تبديل الوضع الليلي والنهاري">
+            <RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" />
+        </button>
+    </div>
+</header>
+
+<div class="rf-page-pad" style="max-width:720px;margin:0 auto">
+    <div class="rf-chips-row" style="padding:0">
+        <a href="privacy" class="rf-chip @(Section == "privacy" ? "active" : "")" style="text-decoration:none">سياسة الخصوصية</a>
+        <a href="terms" class="rf-chip @(Section == "terms" ? "active" : "")" style="text-decoration:none">شروط الاستخدام</a>
+        <a href="refund-policy" class="rf-chip @(Section == "refund" ? "active" : "")" style="text-decoration:none">الاستبدال والاسترجاع</a>
+        <a href="cookies" class="rf-chip @(Section == "cookies" ? "active" : "")" style="text-decoration:none">التخزين والكوكيز</a>
+        <a href="delete-data" class="rf-chip @(Section == "delete" ? "active" : "")" style="text-decoration:none">حذف البيانات وإيقاف الرسائل</a>
+    </div>
+
+    @if (Section == "privacy")
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+            <h2 style="margin:0;font-size:20px">سياسة الخصوصية وحماية البيانات</h2>
+            <div style="font-size:12px;color:var(--rf-ink-3)">آخر تحديث: 20/12/2026</div>
+            <p style="margin:0">يجمع متجر <strong>سوبر ماركت الرافع</strong> الحد الأدنى اللازم لتنفيذ طلبك وتوصيله:</p>
+            <ul style="margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:6px">
+                <li><strong>الاسم ورقم الموبايل:</strong> للتواصل بشأن حالة الطلب وإثبات التحويل.</li>
+                <li><strong>العنوان:</strong> يُطلب فقط عند اختيار «التوصيل للمنزل»، ولا يُطلب عند الاستلام من الفرع.</li>
+                <li><strong>صورة التحويل:</strong> تُستخدم لتأكيد سداد طلبك فقط، وتُحذف تلقائيًا بعد 90 يومًا.</li>
+                <li><strong>الاحتفاظ والضرائب:</strong> تُحفظ سجلات الفواتير المحاسبية لمدة 5 سنوات وفق القانون الضريبي المصري.</li>
+                <li><strong>خدمات الطرف الثالث:</strong> نستخدم خطوط Google Fonts (`IBM Plex Sans Arabic`) ومكتبة `zxing-wasm` محليًا في المتصفح لقراءة الباركود فقط بدون تتبع إعلاني.</li>
+            </ul>
+            <div class="rf-badge info" style="padding:8px 12px;border-radius:10px">
+                تستطيع طلب حذف بياناتك أو إيقاف الرسائل في أي وقت من صفحة «حذف البيانات».
+            </div>
+        </div>
+    }
+    else if (Section == "terms")
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+            <h2 style="margin:0;font-size:20px">شروط الاستخدام</h2>
+            <p style="margin:0">باستخدامك متجر <strong>سوبر ماركت الرافع</strong> أونلاين:</p>
+            <ul style="margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:6px">
+                <li>جميع الأسعار المعروضة للمستهلك بالجنيه المصري وشاملة ضريبة القيمة المضافة (14% للسلع الخاضعة).</li>
+                <li>الطلب الأونلاين يحجز الكمية من المخزون لمدة 60 دقيقة بانتظار رفع إثبات التحويل، ويُلغى تلقائيًا إذا لم يتم التحويل.</li>
+                <li>التحصيل يدوي بالمراجعة على الرقم المعلن بالمتجر؛ ولا نطلب أو نخزّن أرقام بطاقات بنكية أو كلمات مرور محافظ.</li>
+                <li>تخضع هذه الشروط لقوانين جمهورية مصر العربية.</li>
+            </ul>
+        </div>
+    }
+    else if (Section == "refund")
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+            <h2 style="margin:0;font-size:20px">سياسة الاستبدال والاسترجاع</h2>
+            <ul style="margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:6px">
+                <li>يحق للعميل استبدال أو إرجاع المنتجات المعبأة غير المستخدمة بحالتها الأصلية خلال <strong>14 يومًا</strong> (وحتى 30 يومًا في حال وجود عيب صناعة أو تلف وفق قانون حماية المستهلك المصري).</li>
+                <li>السلع الغذائية الطازجة والمبردة والمجمدات تُفحص عند الاستلام ويُستبدل التالف أو غير المطابق فورًا.</li>
+                <li>في حال رفض إثبات التحويل أو إلغاء الطلب قبل التسليم، يُحرَّر حجز المخزون فورًا ويُرد أي مبلغ محوّل بالفعل بنفس وسيلة التحويل أو نقدًا من الفرع.</li>
+            </ul>
+        </div>
+    }
+    else if (Section == "cookies")
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+            <h2 style="margin:0;font-size:20px">سياسة ملفات التخزين المحلي والكوكيز</h2>
+            <p style="margin:0">لا نستخدم كوكيز إعلانية أو تتبع خارجي. نستخدم التخزين المحلي للمتصفح فقط لما يلي:</p>
+            <div class="rf-list" style="border-radius:12px">
+                <div class="rf-list-row" style="min-height:56px">
+                    <div style="flex:1"><strong>`rafea_theme`</strong><div class="rf-cart-meta">حفظ تفضيل الوضع الليلي / النهاري</div></div>
+                    <span class="rf-badge neutral">دائم</span>
+                </div>
+                <div class="rf-list-row" style="min-height:56px">
+                    <div style="flex:1"><strong>`rafea_consent`</strong><div class="rf-cart-meta">حفظ موافقة التخزين الوظيفي</div></div>
+                    <span class="rf-badge neutral">دائم</span>
+                </div>
+                <div class="rf-list-row" style="min-height:56px">
+                    <div style="flex:1"><strong>`rafea_pos_db` (IndexedDB)</strong><div class="rf-cart-meta">تخزين الكتالوج وطابور الفواتير أوفلاين للموظفين</div></div>
+                    <span class="rf-badge neutral">تشغيلي</span>
+                </div>
+            </div>
+        </div>
+    }
+    else if (Section == "delete")
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <h2 style="margin:0;font-size:20px">طلب حذف البيانات أو إيقاف الرسائل</h2>
+            <p style="margin:0;font-size:14px;color:var(--rf-ink-2)">
+                ننفّذ طلبات إيقاف الرسائل فورًا، وطلبات حذف البيانات الشخصية بإخفاء الاسم والعنوان والموبايل مع الإبقاء على أرقام الفواتير المحاسبية فقط وفق المتطلب الضريبي (بحد أقصى 30 يومًا، وتلقائيًا هنا).
+            </p>
+            <div class="rf-field">
+                <label class="rf-label" for="priv-phone">رقم الموبايل *</label>
+                <input id="priv-phone" class="rf-input num" style="text-align:right" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" @bind="privPhone" />
+            </div>
+            <div class="rf-grid-2">
+                <button type="button" class="rf-pay-method @(privAction == "OptOut" ? "active" : "")" @onclick='() => privAction = "OptOut"'>إيقاف الرسائل فقط</button>
+                <button type="button" class="rf-pay-method @(privAction == "DeleteData" ? "active" : "")" @onclick='() => privAction = "DeleteData"'>حذف بياناتي الشخصية</button>
+            </div>
+            <div class="rf-field">
+                <label class="rf-label" for="priv-note">ملاحظة (اختياري)</label>
+                <input id="priv-note" class="rf-input" @bind="privNote" />
+            </div>
+            @if (!string.IsNullOrEmpty(privResult))
+            {
+                <div class="rf-badge @(privOk ? "success" : "danger")" style="padding:10px 12px;border-radius:10px;font-size:13px">@privResult</div>
+            }
+            <button class="rf-btn-primary rf-btn-full" @onclick="SubmitPrivacyAsync">تنفيذ الطلب الآن</button>
+        </div>
+    }
+
+    <!-- Business Identity Disclosure (Item 16) -->
+    <footer class="rf-card" style="font-size:12px;color:var(--rf-ink-2);display:flex;flex-direction:column;gap:4px">
+        <div style="font-weight:700;color:var(--rf-ink-1)">سوبر ماركت الرافع — جمهورية مصر العربية</div>
+        <div>العنوان: القاهرة — مدينة نصر · الرقم الضريبي: <bdi class="num">123-456-789</bdi></div>
+        <div>للتواصل والدعم: <bdi class="num">01013818318</bdi></div>
+    </footer>
+</div>
+
+@code {
+    private string privPhone = string.Empty;
+    private string privAction = "OptOut";
+    private string? privNote;
+    private string? privResult;
+    private bool privOk;
+
+    private string Section
+    {
+        get
+        {
+            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/').ToLowerInvariant();
+            return rel switch
+            {
+                "terms" => "terms",
+                "refund-policy" => "refund",
+                "cookies" => "cookies",
+                "delete-data" => "delete",
+                _ => "privacy"
+            };
+        }
+    }
+
+    private string PageTitle => Section switch
+    {
+        "terms" => "شروط الاستخدام",
+        "refund" => "الاستبدال والاسترجاع",
+        "cookies" => "التخزين والكوكيز",
+        "delete" => "حذف البيانات والرسائل",
+        _ => "سياسة الخصوصية"
+    };
+
+    private async Task SubmitPrivacyAsync()
+    {
+        privResult = null;
+        var res = await Api.SubmitPrivacyRequestAsync(new PrivacyActionRequest(privPhone, privAction, privNote));
+        privOk = res.Ok;
+        privResult = res.Ok ? res.Data?.MessageAr : (res.Problem?.Title ?? "تعذر تنفيذ الطلب");
+    }
+}

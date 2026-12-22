@@ -1,0 +1,136 @@
+﻿@inject RafeaApiClient Api
+@inject PosStateService Pos
+@inject NavigationManager Nav
+
+<div class="rf-page-pad" style="max-width:420px;margin:0 auto;min-height:100dvh;justify-content:center">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:-8px">
+        <button type="button" class="rf-chip" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تبديل المظهر">
+            <RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" CssClass="rf-icon-sm" />
+            <span>@(Pos.Theme == "dark" ? "وضع نهاري" : "وضع ليلي")</span>
+        </button>
+    </div>
+
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:16px">
+        <div class="rf-boot-logo">ر</div>
+        <h1 style="font-size:22px;font-weight:700;margin:0">سوبر ماركت الرافع</h1>
+        <div style="font-size:13px;color:var(--rf-ink-2)">نظام كاشير ومخزون ومبيعات</div>
+    </div>
+
+    <a href="store" class="rf-card rf-store-hero-link" style="text-decoration:none;color:inherit;display:flex;align-items:center;gap:12px;border:1.5px solid var(--rf-accent)">
+        <div style="width:48px;height:48px;border-radius:14px;background:var(--rf-accent);display:grid;place-items:center;color:#0E101A;flex-shrink:0">
+            <RafeaIcon Name="store" />
+        </div>
+        <div style="flex:1">
+            <div style="font-size:16px;font-weight:700">المتجر الأونلاين (مستخدم عادي)</div>
+            <div style="font-size:12px;color:var(--rf-ink-2)">تصفح الأصناف، اطلب، وحوّل بدون تسجيل دخول</div>
+        </div>
+        <span style="font-size:13px;font-weight:700;color:var(--rf-accent-ink)">دخول مباشر</span>
+    </a>
+
+    <div class="rf-card" style="margin-top:4px">
+        <div style="font-size:14px;font-weight:700;margin-bottom:10px;color:var(--rf-ink-1)">دخول الموظفين (كاشير ومدير)</div>
+
+        <div class="rf-field" style="margin-bottom:12px">
+            <label class="rf-label">رقم الموبايل</label>
+            <input class="rf-input" type="tel" inputmode="numeric" maxlength="11" placeholder="01xxxxxxxxx" @bind="phone" />
+        </div>
+
+        <div class="rf-field" style="margin-bottom:8px">
+            <label class="rf-label">الرقم السري</label>
+            <div style="position:relative">
+                <input class="rf-input" type="@(showPassword ? "text" : "password")" placeholder="••••" @bind="secret" style="padding-inline-end:64px" />
+                <button type="button" @onclick="() => showPassword = !showPassword"
+                        style="position:absolute;inset-inline-end:8px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--rf-ink-2);font-size:12px;font-weight:600;min-height:32px;min-width:44px">
+                    @(showPassword ? "إخفاء" : "إظهار")
+                </button>
+            </div>
+        </div>
+
+        <div class="rf-field" style="margin-bottom:16px">
+            <label class="rf-label">اسم الجهاز</label>
+            <input class="rf-input" placeholder="كاشير 1" @bind="deviceName" />
+        </div>
+
+        @if (!string.IsNullOrEmpty(error))
+        {
+            <div class="rf-badge danger" style="width:100%;justify-content:center;margin-bottom:12px;padding:10px">@error</div>
+        }
+
+        <button class="rf-btn-primary rf-btn-full" @onclick="LoginAsync" disabled="@isBusy">
+            @(isBusy ? "جاري الدخول..." : "دخول")
+        </button>
+
+        <div style="margin-top:10px;font-size:12px;color:var(--rf-ink-2);text-align:center;line-height:1.7">
+            الدخول مخصص للموظفين فقط.
+        </div>
+
+        <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--rf-line)">
+            <div style="font-size:12px;color:var(--rf-ink-2);margin-bottom:8px;text-align:center">
+                تجربة دخول سريع — ديمو (الرقم السري: <bdi class="num">1234</bdi>)
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
+                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01013818318"))" disabled="@isBusy">
+                    كاشير
+                </button>
+                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000003"))" disabled="@isBusy">
+                    طيار
+                </button>
+                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000004"))" disabled="@isBusy">
+                    مكس (كاشير+طيار)
+                </button>
+                <button type="button" class="rf-btn-secondary" style="font-size:12px" @onclick="@(() => FillDemo("01000000001"))" disabled="@isBusy">
+                    مالك / مدير
+                </button>
+            </div>
+        </div>
+        <div style="margin-top:10px;display:flex;justify-content:center;gap:14px;flex-wrap:wrap">
+            <a href="store" style="font-size:13px;color:var(--rf-accent-ink);text-decoration:none;font-weight:600">العودة للمتجر</a>
+            <a href="my-orders" style="font-size:13px;color:var(--rf-ink-2);text-decoration:none;font-weight:600">حسابي وطلباتي السابقة</a>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string phone = "";
+    private string secret = "";
+    private string deviceName = "كاشير 1";
+    private string? error;
+    private bool isBusy;
+    private bool showPassword;
+
+    private void FillDemo(string demoPhone)
+    {
+        phone = demoPhone;
+        secret = "1234";
+        error = null;
+    }
+
+    private async Task LoginAsync()
+    {
+        error = null;
+        isBusy = true;
+        try
+        {
+            var res = await Api.LoginAsync(new LoginRequest(phone.Trim(), secret, null, deviceName.Trim()));
+            if (res.Ok && res.Data is not null)
+            {
+                await Pos.SetSessionAsync(res.Data);
+                Pos.ShowToast("أهلًا " + res.Data.User.Name, "success");
+                var target = res.Data.User.RoleName == "Driver" ? "/driver" : "/";
+                Nav.NavigateTo(target, replace: true);
+            }
+            else
+            {
+                error = res.Problem?.Title ?? "تعذر تسجيل الدخول";
+            }
+        }
+        catch (Exception ex)
+        {
+            error = "خطأ في الاتصال: " + ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+}

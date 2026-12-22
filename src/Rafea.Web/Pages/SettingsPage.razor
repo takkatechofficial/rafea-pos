@@ -1,0 +1,256 @@
+@page "/settings"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+@inject IJSRuntime JS
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <h1 class="rf-topbar-title">الإعدادات والهوية</h1>
+    </div>
+</header>
+
+<div class="rf-chips-row">
+    @foreach (var tab in Tabs)
+    {
+        <button class="rf-chip @(activeGroup == tab.Key ? "active" : "")" @onclick="() => activeGroup = tab.Key">@tab.Label</button>
+    }
+</div>
+
+<div class="rf-page-pad">
+    @if (!(Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" || (Pos.CurrentSession?.User.Permissions?.Contains("settings.manage", StringComparer.OrdinalIgnoreCase) ?? false)))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">الإعدادات للمالك فقط</h2>
+            <p class="rf-empty-desc">ليس لديك صلاحية تعديل إعدادات المتجر أو الهوية — تواصل مع المالك.</p>
+            <a href="more" class="rf-btn-secondary" style="text-decoration:none;margin-top:8px">رجوع</a>
+        </div>
+    }
+    else
+    {
+        <div class="rf-card" style="margin-bottom:12px;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <div style="font-weight:700">المظهر والألوان</div>
+                <button type="button" class="rf-chip active" @onclick="() => Pos.ToggleThemeAsync()">
+                    @(Pos.Theme == "dark" ? "التبديل للوضع النهاري" : "التبديل للوضع الليلي")
+                </button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <button type="button" class="rf-chip" style="border-color:#9096F8" @onclick='() => ApplyPreset("#9096F8")'>أزرق الرافع</button>
+                <button type="button" class="rf-chip" style="border-color:#1F9D55" @onclick='() => ApplyPreset("#1F9D55")'>أخضر الزمرد</button>
+                <button type="button" class="rf-chip" style="border-color:#D97706" @onclick='() => ApplyPreset("#D97706")'>عنبر دافئ</button>
+                <button type="button" class="rf-chip" style="border-color:#DC2626" @onclick='() => ApplyPreset("#DC2626")'>أحمر ياقوتي</button>
+                <button type="button" class="rf-chip" style="border-color:#0D9488" @onclick='() => ApplyPreset("#0D9488")'>تيل عصري</button>
+                <button type="button" class="rf-chip" style="border-color:#6366F1" @onclick='() => ApplyPreset("#6366F1")'>بنفسجي فاخر</button>
+            </div>
+        </div>
+
+    @if (isLoading)
+    {
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    }
+    else if (!string.IsNullOrEmpty(loadError))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="alert" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">@loadError</h2>
+        </div>
+    }
+    else
+    {
+        @if (activeGroup == "brand")
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+                <div style="font-weight:700;font-size:15px">معاينة حيّة لهيدر المحل</div>
+                <div style="padding:12px 14px;border-radius:12px;background:@GetDraft("brand.primary");color:#0E101A;display:flex;align-items:center;gap:10px">
+                    @if (!string.IsNullOrWhiteSpace(GetDraft("brand.logo")))
+                    {
+                        <img src="@GetDraft("brand.logo")" alt="اللوجو" style="width:36px;height:36px;border-radius:8px;object-fit:cover;background:#fff" />
+                    }
+                    else
+                    {
+                        <div style="width:36px;height:36px;border-radius:8px;background:#0E101A;color:@GetDraft("brand.primary");display:grid;place-items:center;font-weight:700">ر</div>
+                    }
+                    <div style="font-weight:700;font-size:16px">@GetDraft("store.name")</div>
+                </div>
+
+                <label class="rf-btn-secondary rf-btn-full" style="cursor:pointer;justify-content:center">
+                    <InputFile OnChange="UploadLogoAsync" accept="image/png,image/jpeg,image/webp" style="display:none" />
+                    <RafeaIcon Name="upload" CssClass="rf-icon-sm" />
+                    <span>@(isUploadingLogo ? "جاري رفع اللوجو..." : "رفع شعار المحل (أقصى 500 كيلوبايت)")</span>
+                </label>
+            </div>
+        }
+
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            @foreach (var s in entries.Where(e => e.GroupName == activeGroup))
+            {
+                <div class="rf-field">
+                    <label class="rf-label">@s.LabelAr <span style="font-size:11px;color:var(--rf-ink-3)">(@s.Key)</span></label>
+                    @if (s.ValueType == "bool")
+                    {
+                        <select class="rf-input" value="@GetDraft(s.Key)" @onchange="e => SetDraft(s.Key, e.Value?.ToString() ?? bool.FalseString.ToLowerInvariant())">
+                            <option value="true">مفعّل</option>
+                            <option value="false">معطّل</option>
+                        </select>
+                    }
+                    else if (s.Key.StartsWith("brand.") && s.Key is not ("brand.logo" or "brand.theme" or "brand.font"))
+                    {
+                        <div style="display:flex;gap:8px;align-items:center">
+                            <input type="color" value="@GetDraft(s.Key)" @onchange="e => SetDraft(s.Key, e.Value?.ToString() ?? s.Value)" style="width:48px;height:44px;border:0;background:transparent" />
+                            <input class="rf-input num" style="flex:1;text-align:left" dir="ltr" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? s.Value)" />
+                        </div>
+                    }
+                    else if (s.IsSecret)
+                    {
+                        <input class="rf-input" type="password" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? string.Empty)" />
+                    }
+                    else
+                    {
+                        <input class="rf-input" value="@GetDraft(s.Key)" @oninput="e => SetDraft(s.Key, e.Value?.ToString() ?? string.Empty)" />
+                    }
+                </div>
+            }
+            <div class="rf-grid-2">
+                <button class="rf-btn-primary" style="height:48px" disabled="@isSaving" @onclick="SaveGroupAsync">@(isSaving ? "جاري الحفظ..." : "حفظ التغييرات")</button>
+                <button class="rf-btn-secondary" style="height:48px" @onclick="ResetDraft">إلغاء</button>
+            </div>
+        </div>
+    }
+    }
+</div>
+
+@code {
+    private static readonly (string Key, string Label)[] Tabs =
+    {
+        ("brand", "الهوية"),
+        ("store", "المحل"),
+        ("receipt", "الفاتورة"),
+        ("pay", "الدفع"),
+        ("web", "المتجر"),
+        ("wa", "الواتساب"),
+        ("rules", "قواعد التشغيل"),
+        ("system", "النظام")
+    };
+
+    private string activeGroup = "brand";
+    private List<SettingEntryDto> entries = new();
+    private Dictionary<string, string> draft = new();
+    private bool isLoading = true;
+    private bool isSaving;
+    private bool isUploadingLogo;
+    private string? loadError;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        var res = await Api.GetAllSettingsAsync();
+        isLoading = false;
+        if (res.Ok && res.Data is not null)
+        {
+            entries = res.Data;
+            draft = entries.ToDictionary(e => e.Key, e => e.Value);
+        }
+        else
+        {
+            loadError = res.Problem?.Title ?? "ممنوع الوصول للإعدادات — للمالك فقط";
+        }
+    }
+
+    private string GetDraft(string key) => draft.TryGetValue(key, out var v) ? v : "";
+    private void SetDraft(string key, string value) => draft[key] = value;
+
+    private void ResetDraft()
+    {
+        draft = entries.ToDictionary(e => e.Key, e => e.Value);
+        Pos.ShowToast("تم التراجع عن التعديلات", "default");
+    }
+
+    private async Task SaveGroupAsync()
+    {
+        isSaving = true;
+        var groupUpdates = entries
+            .Where(e => e.GroupName == activeGroup)
+            .ToDictionary(e => e.Key, e => GetDraft(e.Key));
+
+        var res = await Api.UpdateSettingEntriesAsync(groupUpdates);
+        isSaving = false;
+        if (res.Ok && res.Data is not null)
+        {
+            entries = res.Data;
+            draft = entries.ToDictionary(e => e.Key, e => e.Value);
+            // Apply live brand primary CSS variable immediately without reload
+            if (draft.TryGetValue("brand.primary", out var primary) && !string.IsNullOrWhiteSpace(primary))
+            {
+                var safePrimary = primary.Replace("'", "").Replace("\"", "");
+                var jsExpr = "document.documentElement.style.setProperty('--rf-accent', '" + safePrimary + "')";
+                try { await JS.InvokeVoidAsync("eval", jsExpr); } catch { }
+            }
+            Pos.ShowToast("تم حفظ الإعدادات وتسجيلها في الأوديت", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "غير مسموح بتعديل الإعدادات", "danger");
+        }
+    }
+
+    private async Task UploadLogoAsync(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null) return;
+        if (file.Size > 500 * 1024)
+        {
+            Pos.ShowToast("حجم اللوجو لازم يكون أقل من 500 كيلوبايت", "danger");
+            return;
+        }
+        isUploadingLogo = true;
+        using var s = file.OpenReadStream(500 * 1024);
+        using var ms = new MemoryStream();
+        await s.CopyToAsync(ms);
+        var res = await Api.UploadLogoAsync(ms.ToArray(), file.Name, file.ContentType);
+        isUploadingLogo = false;
+        if (res.Ok && res.Data is not null)
+        {
+            SetDraft("brand.logo", res.Data.LogoUrl);
+            Pos.ShowToast("تم رفع الشعار بنجاح", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر رفع الشعار", "danger");
+        }
+    }
+
+    private async Task ApplyPreset(string hex)
+    {
+        draft["brand.primary"] = hex;
+        try
+        {
+            var mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/storage.js");
+            await mod.InvokeVoidAsync("setBrandPrimary", hex);
+        }
+        catch
+        {
+            var safe = hex.Replace("'", "").Replace("\"", "");
+            try { await JS.InvokeVoidAsync("eval", $"document.documentElement.style.setProperty('--rf-accent','{safe}'); document.documentElement.style.setProperty('--rf-accent-ink','{safe}')"); } catch { }
+        }
+        if (entries.Any(e => e.Key == "brand.primary"))
+        {
+            var res = await Api.UpdateSettingEntriesAsync(new Dictionary<string, string> { ["brand.primary"] = hex });
+            if (res.Ok && res.Data is not null)
+            {
+                entries = res.Data;
+                draft = entries.ToDictionary(e => e.Key, e => e.Value);
+                await Pos.RefreshBrandingAsync();
+                Pos.ShowToast($"تم حفظ لون الثيم ({hex}) بشكل دائم", "success");
+                return;
+            }
+        }
+        Pos.ShowToast($"تم تطبيق لون الثيم ({hex})", "success");
+    }
+}

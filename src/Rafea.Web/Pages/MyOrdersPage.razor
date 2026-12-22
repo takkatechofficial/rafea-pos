@@ -1,0 +1,27 @@
+@page "/my-orders"
+@inject NavigationManager Nav
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="store" class="rf-icon-btn" aria-label="العودة للمتجر"><RafeaIcon Name="back" /></a>
+        <div>
+            <h1 class="rf-topbar-title">طلباتك السابقة</h1>
+            <div class="rf-topbar-sub">حماية خصوصية الطلبات</div>
+        </div>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+        <div style="font-weight:800">لا يمكن عرض الطلبات باستخدام رقم الموبايل وحده</div>
+        <p style="margin:0;color:var(--rf-ink-2);line-height:1.7">
+            لحماية بياناتك، استخدم رقم الطلب وآخر 4 أرقام من الموبايل المسجل عليه الطلب.
+            هتلاقي رقم الطلب في رسالة تأكيد الطلب.
+        </p>
+        <button class="rf-btn-primary rf-btn-full" @onclick="OpenTracking">تتبّع طلب موجود</button>
+    </div>
+</div>
+
+@code {
+    private void OpenTracking() => Nav.NavigateTo("/track");
+}

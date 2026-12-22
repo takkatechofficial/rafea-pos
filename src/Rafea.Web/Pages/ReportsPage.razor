@@ -1,0 +1,187 @@
+@page "/reports"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <h1 class="rf-topbar-title">لوحة الأرباح والتقارير</h1>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    @if (!IsOwnerOrManager)
+    {
+        <div class="rf-card" style="text-align:center;padding:32px 16px">
+            <RafeaIcon Name="shield" CssClass="rf-icon-lg" />
+            <h2 style="margin:12px 0 4px">غير مسموح بعرض التقارير</h2>
+            <p style="margin:0;color:var(--rf-ink-2)">التقارير والأرباح للمالك والمدير فقط.</p>
+        </div>
+    }
+    else
+    {
+        @if (dash is not null)
+        {
+            <div class="rf-grid-2">
+                <div class="rf-card">
+                    <div class="rf-label">مبيعات اليوم</div>
+                    <div class="num" style="font-size:26px;font-weight:700">@MoneyHelper.FormatNumber(dash.TodaySalesPiasters)</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">أمس: <bdi class="num">@MoneyHelper.FormatNumber(dash.YesterdaySalesPiasters)</bdi> ج.م</div>
+                </div>
+                <div class="rf-card">
+                    <div class="rf-label">الربح التقديري اليوم</div>
+                    <div class="num" style="font-size:26px;font-weight:700;color:var(--rf-success)">@MoneyHelper.FormatNumber(dash.EstimatedProfitPiasters)</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">الهامش: <bdi class="num">@TodayMarginPct.ToString("0.0")%</bdi></div>
+                </div>
+                <div class="rf-card">
+                    <div class="rf-label">عدد الفواتير</div>
+                    <div class="num" style="font-size:26px;font-weight:700">@dash.TodayCount</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">متوسط: <bdi class="num">@MoneyHelper.FormatNumber(dash.AverageSalePiasters)</bdi></div>
+                </div>
+                <div class="rf-card">
+                    <div class="rf-label">تنبيهات المخزون والطلبات</div>
+                    <div class="num" style="font-size:26px;font-weight:700;color:var(--rf-warning)">@dash.LowStockCount</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">أونلاين منتظر: <bdi class="num">@dash.PendingOnlineOrdersCount</bdi></div>
+                </div>
+            </div>
+
+            <!-- Visual SVG Chart 1: Sales vs Profit Comparison -->
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+                <h2 style="margin:0;font-size:17px">مقارنة المبيعات والربح (اليوم مقابل أمس)</h2>
+                <svg viewBox="0 0 300 140" style="width:100%;height:150px" role="img" aria-label="مقارنة المبيعات والربح">
+                    <line x1="16" y1="120" x2="284" y2="120" stroke="var(--rf-line)" stroke-width="1" />
+                    <rect x="44" y="@(120 - BarHeight(dash.YesterdaySalesPiasters))" width="46" height="@BarHeight(dash.YesterdaySalesPiasters)" rx="8" fill="#B4B8C8" />
+                    <text x="67" y="135" text-anchor="middle" font-size="11" fill="var(--rf-ink-2)">أمس</text>
+
+                    <rect x="126" y="@(120 - BarHeight(dash.TodaySalesPiasters))" width="46" height="@BarHeight(dash.TodaySalesPiasters)" rx="8" fill="var(--rf-accent)" />
+                    <text x="149" y="135" text-anchor="middle" font-size="11" fill="var(--rf-ink-1)">مبيعات اليوم</text>
+
+                    <rect x="208" y="@(120 - BarHeight(dash.EstimatedProfitPiasters))" width="46" height="@BarHeight(dash.EstimatedProfitPiasters)" rx="8" fill="var(--rf-success)" />
+                    <text x="231" y="135" text-anchor="middle" font-size="11" fill="var(--rf-success)">الربح اليوم</text>
+                </svg>
+                <div style="font-size:13px;color:var(--rf-ink-2)">
+                    @if (dash.TodaySalesPiasters >= dash.YesterdaySalesPiasters)
+                    {
+                        <span>مبيعات النهاردة أعلى من أمس أو متساوية — استمر بنفس الوتيرة.</span>
+                    }
+                    else
+                    {
+                        <span>مبيعات النهاردة أقل من أمس حتى الآن — راجع الأصناف الأكثر مبيعًا.</span>
+                    }
+                </div>
+            </div>
+        }
+
+        <!-- Visual SVG Chart 2: Top Profit Categories (from loaded catalog) -->
+        @if (categoryStats.Count > 0)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:10px">
+                <h2 style="margin:0;font-size:17px">متوسط هامش الربح حسب القسم</h2>
+                @foreach (var cs in categoryStats.Take(6))
+                {
+                    var pctWidth = Math.Clamp((int)Math.Round(cs.AvgMarginPct * 2), 6, 100);
+                    <div style="display:flex;flex-direction:column;gap:4px">
+                        <div style="display:flex;justify-content:space-between;font-size:13px">
+                            <span style="font-weight:600">@cs.Category (@cs.Count صنف)</span>
+                            <span class="num" style="font-weight:700;color:var(--rf-success)">@cs.AvgMarginPct.ToString("0.0")%</span>
+                        </div>
+                        <div style="height:10px;border-radius:999px;background:var(--rf-bg);overflow:hidden">
+                            <div style="height:100%;width:@(pctWidth)%;border-radius:999px;background:var(--rf-accent)"></div>
+                        </div>
+                    </div>
+                }
+                <div style="font-size:13px;color:var(--rf-ink-2)">
+                    أعلى قسم في الهامش: <strong>@categoryStats[0].Category</strong> بمتوسط <bdi class="num">@categoryStats[0].AvgMarginPct.ToString("0.0")%</bdi>.
+                </div>
+            </div>
+        }
+
+        @if (changeRep is not null)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <h2 style="margin:0;font-size:17px">تقرير الفكة والعهدة</h2>
+                <div class="rf-grid-2">
+                    <div><div class="rf-label">طلبات الفكة</div><div class="num" style="font-weight:700;font-size:20px">@changeRep.RequestsCount</div></div>
+                    <div><div class="rf-label">متوسط الانتظار</div><div class="num" style="font-weight:700;font-size:20px">@changeRep.AverageWaitSeconds ثانية</div></div>
+                </div>
+            </div>
+        }
+
+        @if (salesRep is not null && salesRep.Rows.Count > 0)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <h2 style="margin:0;font-size:17px">المبيعات حسب قائمة الأسعار</h2>
+                @foreach (var r in salesRep.Rows)
+                {
+                    <div class="rf-list-row" style="min-height:52px;padding:4px 0">
+                        <span style="flex:1;font-weight:600">@r.Label (@r.Count فاتورة)</span>
+                        <span class="num" style="font-weight:700">@MoneyHelper.FormatEgp(r.TotalPiasters)</span>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (audits.Count > 0)
+        {
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <h2 style="margin:0;font-size:17px">سجل التدقيق (آخر 10 أحداث)</h2>
+                @foreach (var a in audits.Take(10))
+                {
+                    <div style="font-size:12px;border-bottom:1px solid var(--rf-line);padding:6px 0">
+                        <strong>@a.UserId</strong> · <bdi class="num">@a.Action</bdi> · <bdi class="num">@a.At.ToLocalTime().ToString("dd/MM HH:mm")</bdi>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private DashboardReportDto? dash;
+    private SalesReportDto? salesRep;
+    private ChangeReportDto? changeRep;
+    private List<AuditLogDto> audits = new();
+    private List<CatMarginRow> categoryStats = new();
+
+    private bool IsOwnerOrManager => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager";
+
+    private decimal TodayMarginPct => dash is not null && dash.TodaySalesPiasters > 0
+        ? (dash.EstimatedProfitPiasters * 100m / dash.TodaySalesPiasters)
+        : 0m;
+
+    private int BarHeight(long val)
+    {
+        if (dash is null) return 6;
+        var maxVal = Math.Max(1L, Math.Max(dash.TodaySalesPiasters, dash.YesterdaySalesPiasters));
+        return (int)Math.Max(6, val * 110 / maxVal);
+    }
+
+    private sealed record CatMarginRow(string Category, int Count, decimal AvgMarginPct);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!IsOwnerOrManager) return;
+
+        var d = await Api.GetDashboardAsync();
+        if (d.Ok) dash = d.Data;
+        var s = await Api.GetSalesReportAsync();
+        if (s.Ok) salesRep = s.Data;
+        var c = await Api.GetChangeReportAsync();
+        if (c.Ok) changeRep = c.Data;
+        var a = await Api.GetAuditLogsAsync();
+        if (a.Ok && a.Data is not null) audits = a.Data;
+
+        // Compute category margin overview from cached catalog (only items with known cost > 0)
+        categoryStats = Pos.CachedCatalog
+            .Where(i => i.LastCostPiasters > 0 && i.Prices.RetailPiasters > 0)
+            .GroupBy(i => i.CategoryNameAr)
+            .Select(g => new CatMarginRow(
+                g.Key,
+                g.Count(),
+                g.Average(x => (x.Prices.RetailPiasters - x.LastCostPiasters) * 100m / x.LastCostPiasters)))
+            .OrderByDescending(x => x.AvgMarginPct)
+            .ToList();
+    }
+}

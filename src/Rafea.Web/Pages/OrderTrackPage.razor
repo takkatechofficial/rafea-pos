@@ -1,0 +1,193 @@
+@page "/track"
+@implements IDisposable
+@inject RafeaApiClient Api
+@inject NavigationManager Nav
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="store" class="rf-icon-btn" aria-label="العودة للمتجر">
+            <RafeaIcon Name="back" />
+        </a>
+        <div>
+            <h1 class="rf-topbar-title" style="font-size:17px">تتبّع طلبك</h1>
+            <div class="rf-topbar-sub">تحديث تلقائي كل 60 ثانية</div>
+        </div>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+        <div class="rf-field">
+            <label class="rf-label">رقم الطلب</label>
+            <input class="rf-input num" style="text-align:right" @bind="orderCode" placeholder="مثال: ر12345678" />
+        </div>
+        <div class="rf-field">
+            <label class="rf-label">آخر 4 أرقام من الموبايل</label>
+            <input class="rf-input num" style="text-align:right" inputmode="numeric" maxlength="4" @bind="phoneLast4" placeholder="مثال: 7766" />
+        </div>
+        @if (!string.IsNullOrEmpty(errorMsg))
+        {
+            <div class="rf-badge danger" style="justify-content:center">@errorMsg</div>
+        }
+        <button class="rf-btn-primary rf-btn-full" disabled="@isLoading" @onclick="TrackAsync">
+            @(isLoading ? "جاري البحث..." : "اعرض حالة الطلب")
+        </button>
+    </div>
+
+    @if (order is not null)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <div>
+                    <div class="rf-label">طلب</div>
+                    <div style="font-size:24px;font-weight:700" class="num">@order.Code</div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
+                    <span class="rf-badge info">@StatusAr(order.Status)</span>
+                    <span class="rf-badge @(order.PaymentStatus == "Paid" ? "success" : "warning")">الدفع: @PayStatusAr(order.PaymentStatus)</span>
+                </div>
+            </div>
+
+            @if (order.Status == "OutForDelivery" && !string.IsNullOrWhiteSpace(order.DriverPhone))
+            {
+                <div style="background:var(--rf-bg);padding:12px;border-radius:12px;display:flex;justify-content:space-between;align-items:center">
+                    <div>
+                        <div class="rf-label">المندوب</div>
+                        <div style="font-weight:700">@(order.DriverName ?? "مندوب التوصيل")</div>
+                    </div>
+                    <a class="rf-btn-primary" style="height:40px;padding:0 14px;text-decoration:none" href="tel:@order.DriverPhone">اتصال @order.DriverPhone</a>
+                </div>
+            }
+
+            <div style="display:flex;flex-direction:column;gap:8px;padding-top:4px">
+                <div style="font-weight:700;font-size:14px">الخط الزمني للطلب</div>
+                @if (order.History is not null && order.History.Count > 0)
+                {
+                    @foreach (var h in order.History)
+                    {
+                        <div style="display:flex;gap:10px;align-items:flex-start">
+                            <span style="width:10px;height:10px;border-radius:50%;background:var(--rf-accent-ink);margin-top:6px;flex-shrink:0"></span>
+                            <div style="flex:1">
+                                <div style="font-weight:600;font-size:14px">@StatusAr(h.ToStatus)</div>
+                                <div style="font-size:12px;color:var(--rf-ink-2)" class="num">@h.At.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @if (!string.IsNullOrWhiteSpace(h.Note)) { <span>· @h.Note</span> }</div>
+                            </div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div style="font-size:13px;color:var(--rf-ink-2)">الحالة الحالية: @StatusAr(order.Status) — @order.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</div>
+                }
+            </div>
+
+            <div class="rf-list" style="border-radius:12px">
+                @foreach (var l in order.Lines)
+                {
+                    <div class="rf-list-row" style="min-height:44px">
+                        <span style="flex:1">@l.ItemNameAr × <bdi class="num">@l.Quantity</bdi></span>
+                        <span class="num" style="font-weight:700">@MoneyHelper.FormatEgp(l.LineTotalPiasters)</span>
+                    </div>
+                }
+            </div>
+
+            <div style="background:var(--rf-bg);padding:12px;border-radius:12px;font-size:14px;display:flex;flex-direction:column;gap:4px">
+                <div style="display:flex;justify-content:space-between"><span>إجمالي الأصناف</span><span class="num">@MoneyHelper.FormatEgp(order.SubTotalPiasters)</span></div>
+                <div style="display:flex;justify-content:space-between"><span>التوصيل</span><span class="num">@MoneyHelper.FormatEgp(order.DeliveryFeePiasters)</span></div>
+                <div style="display:flex;justify-content:space-between;font-weight:700;font-size:17px;border-top:1px solid var(--rf-line);padding-top:6px"><span>الإجمالي</span><span class="num">@MoneyHelper.FormatEgp(order.TotalPiasters)</span></div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string orderCode = "";
+    private string phoneLast4 = "";
+    private OnlineOrderDto? order;
+    private string? errorMsg;
+    private bool isLoading;
+    private PeriodicTimer? timer;
+    private CancellationTokenSource? cts;
+
+    protected override void OnInitialized()
+    {
+        var uri = new Uri(Nav.Uri);
+        var q = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var kv in q)
+        {
+            var parts = kv.Split('=', 2);
+            if (parts.Length == 2 && parts[0].Equals("code", StringComparison.OrdinalIgnoreCase))
+                orderCode = Uri.UnescapeDataString(parts[1]);
+        }
+
+        cts = new CancellationTokenSource();
+        timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+        _ = AutoRefreshAsync(cts.Token);
+    }
+
+    private async Task AutoRefreshAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (timer is not null && await timer.WaitForNextTickAsync(ct))
+            {
+                if (order is not null && !string.IsNullOrWhiteSpace(orderCode) && phoneLast4.Length == 4)
+                    await TrackAsync();
+            }
+        }
+        catch { }
+    }
+
+    private async Task TrackAsync()
+    {
+        errorMsg = null;
+        if (string.IsNullOrWhiteSpace(orderCode) || phoneLast4.Length != 4)
+        {
+            errorMsg = "اكتب رقم الطلب وآخر 4 أرقام من الموبايل";
+            return;
+        }
+        isLoading = true;
+        var res = await Api.TrackOrderByCodeAsync(orderCode, phoneLast4);
+        isLoading = false;
+        if (res.Ok && res.Data is not null)
+        {
+            order = res.Data;
+        }
+        else
+        {
+            order = null;
+            errorMsg = res.Problem?.Title ?? "مفيش طلب بالبيانات دي";
+        }
+        StateHasChanged();
+    }
+
+    private static string StatusAr(string st) => st switch
+    {
+        "AwaitingTransfer" => "بانتظار الدفع",
+        "PaymentUnderReview" => "بانتظار مراجعة التحويل",
+        "Paid" => "تم تأكيد الدفع",
+        "Confirmed" => "تم تأكيد الطلب",
+        "Preparing" => "جاري التجهيز",
+        "Ready" => "جاهز للاستلام / التوصيل",
+        "OutForDelivery" => "في الطريق إليك",
+        "Delivered" => "تم التسليم",
+        "Rejected" => "تم رفض الطلب",
+        "Cancelled" => "ملغي",
+        _ => st
+    };
+
+    private static string PayStatusAr(string st) => st switch
+    {
+        "Paid" => "مدفوع",
+        "UnderReview" => "قيد المراجعة",
+        "AwaitingProof" => "بانتظار إثبات التحويل",
+        "Unpaid" => "غير مدفوع",
+        _ => st
+    };
+
+    public void Dispose()
+    {
+        cts?.Cancel();
+        timer?.Dispose();
+        cts?.Dispose();
+    }
+}

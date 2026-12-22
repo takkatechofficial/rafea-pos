@@ -1,0 +1,120 @@
+@page "/sync"
+@inject PosStateService Pos
+@implements IDisposable
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <div style="min-width:0">
+            <h1 class="rf-topbar-title" style="font-size:17px">حالة المزامنة والأوفلاين</h1>
+            <div class="rf-topbar-sub">@Pos.PendingOutboxCount منتظرة · @Pos.RejectedOutboxCount مرفوضة</div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="() => Pos.TrySyncOutboxAsync()" aria-label="مزامنة الآن" title="مزامنة">
+            <RafeaIcon Name="refresh" />
+        </button>
+    </div>
+</header>
+
+<div class="rf-page-pad">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="rf-card" style="text-align:center;padding:12px">
+            <div class="rf-label">قيد الانتظار</div>
+            <div class="num" style="font-size:28px;font-weight:700;color:var(--rf-warning)">@Pos.PendingOutboxCount</div>
+        </div>
+        <div class="rf-card" style="text-align:center;padding:12px">
+            <div class="rf-label">مرفوضة وتحتاج مراجعة</div>
+            <div class="num" style="font-size:28px;font-weight:700;color:var(--rf-danger)">@Pos.RejectedOutboxCount</div>
+        </div>
+    </div>
+
+    <button class="rf-btn-primary rf-btn-full" @onclick="() => Pos.TrySyncOutboxAsync()">
+        <RafeaIcon Name="refresh" CssClass="rf-icon-sm" />
+        <span>مزامنة الفواتير المنتظرة الآن</span>
+    </button>
+
+    @if (Pos.OutboxEntries.Count == 0)
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="check" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">كل الفواتير متزامنة مع السيرفر</h2>
+            <p class="rf-empty-desc">مفيش أي فواتير معلّقة أو مرفوضة في طابور الجهاز حاليًا.</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var e in Pos.OutboxEntries)
+        {
+            var isRejected = e.Status == "Rejected";
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <div>
+                        <div style="font-weight:700;font-size:15px">
+                            فاتورة محلية (<bdi dir="ltr" class="num">@e.IdempotencyKey[..Math.Min(8, e.IdempotencyKey.Length)]</bdi>)
+                        </div>
+                        <div style="font-size:12px;color:var(--rf-ink-2)" class="num">
+                            @e.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · @e.LineCount أصناف · محاولات: @e.Attempts
+                        </div>
+                    </div>
+                    <span class="rf-badge @(isRejected ? "danger" : e.Status == "Syncing" ? "info" : "warning")">
+                        @StatusAr(e.Status)
+                    </span>
+                </div>
+
+                <div class="num" style="font-size:20px;font-weight:700">@MoneyHelper.FormatEgp(e.TotalPiasters)</div>
+
+                @if (!string.IsNullOrWhiteSpace(e.ErrorMessage))
+                {
+                    <div class="rf-badge @(isRejected ? "danger" : "warning")" style="justify-content:flex-start;line-height:1.45">
+                        @if (!string.IsNullOrWhiteSpace(e.ErrorCode))
+                        {
+                            <strong>[@e.ErrorCode]</strong>
+                        }
+                        <span>@e.ErrorMessage</span>
+                    </div>
+                }
+
+                @if (e.LastAttemptAt.HasValue)
+                {
+                    <div style="font-size:11px;color:var(--rf-ink-3)" class="num">
+                        آخر محاولة: @e.LastAttemptAt.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss")
+                    </div>
+                }
+
+                <div class="rf-grid-2">
+                    <button class="rf-btn-primary" style="height:40px" @onclick="() => Pos.RetryOutboxItemAsync(e.IdempotencyKey)">
+                        إعادة المحاولة
+                    </button>
+                    <button class="rf-btn-danger-outline" style="height:40px" @onclick="() => Pos.RemoveOutboxItemAsync(e.IdempotencyKey)">
+                        حذف بعد المراجعة
+                    </button>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Pos.Changed += OnChanged;
+        await Pos.ReloadOutboxAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Pos.Changed -= OnChanged;
+
+    private static string StatusAr(string st) => st switch
+    {
+        "Pending" => "في الانتظار",
+        "Syncing" => "جاري الإرسال",
+        "RetryableError" => "خطأ مؤقت (هيعيد المحاولة)",
+        "Rejected" => "مرفوضة — راجع السبب",
+        "Synced" => "تمت المزامنة",
+        _ => st
+    };
+}

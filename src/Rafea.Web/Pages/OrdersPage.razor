@@ -1,0 +1,241 @@
+@page "/orders"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="more" class="rf-icon-btn" aria-label="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <h1 class="rf-topbar-title">طلبات الأونلاين</h1>
+    </div>
+</header>
+
+<div class="rf-chips-row">
+    <button class="rf-chip @(statusFilter == "" ? "active" : "")" @onclick='() => LoadAsync("")'>الكل</button>
+    <button class="rf-chip @(statusFilter == "AwaitingTransfer" ? "active" : "")" @onclick='() => LoadAsync("AwaitingTransfer")'>بانتظار الدفع</button>
+    <button class="rf-chip @(statusFilter == "PaymentUnderReview" ? "active" : "")" @onclick='() => LoadAsync("PaymentUnderReview")'>بانتظار المراجعة</button>
+    <button class="rf-chip @(statusFilter == "Paid" ? "active" : "")" @onclick='() => LoadAsync("Paid")'>مدفوع</button>
+    <button class="rf-chip @(statusFilter == "OutForDelivery" ? "active" : "")" @onclick='() => LoadAsync("OutForDelivery")'>في الطريق</button>
+    <button class="rf-chip @(statusFilter == "Delivered" ? "active" : "")" @onclick='() => LoadAsync("Delivered")'>تم التسليم</button>
+</div>
+
+<div class="rf-page-pad">
+    @if (!CanViewOrders)
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="lock" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">ليس لديك صلاحية عرض الطلبات</h2>
+            <p class="rf-empty-desc">هذه الصفحة تتطلب صلاحية إدارة الطلبات (orders.manage) — اطلبها من المدير.</p>
+        </div>
+    }
+    else if (orders.Count == 0)
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="truck" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">مفيش طلبات هنا</h2>
+            <p class="rf-empty-desc">أي طلب يوصله العميل من لينك المتجر هيظهر هنا لمراجعة صورة التحويل وتحريك حالته.</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var o in orders)
+        {
+            var hasProof = !string.IsNullOrWhiteSpace(o.PaymentProofPath) || o.Proofs.Count > 0;
+            var hasProofImage = proofImages.TryGetValue(o.Id, out var proofDataUri);
+            <div class="rf-card" style="display:flex;flex-direction:column;gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div style="font-weight:700;font-size:17px">طلب @o.Code — @o.CustomerName</div>
+                    <span class="rf-badge @(o.Status is "Paid" or "Delivered" ? "success" : o.Status is "Rejected" or "Cancelled" ? "danger" : "warning")">@StatusAr(o.Status)</span>
+                </div>
+                <div style="font-size:13px;color:var(--rf-ink-2)">
+                    موبايل: <bdi class="num">@o.Phone</bdi> · @(o.Fulfilment == "Pickup" ? "استلام" : "توصيل") · <span class="num">@o.Lines.Count</span> أصناف · الدفع: <strong>@PayStatusAr(o.PaymentStatus)</strong>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(o.Address))
+                {
+                    <div style="font-size:13px;background:var(--rf-bg);border:1px solid var(--rf-line);border-radius:8px;padding:6px 9px">
+                        <strong>عنوان التوصيل:</strong> @o.Address
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(o.Notes))
+                {
+                    <div style="font-size:12.5px;color:var(--rf-warning);background:var(--rf-warning-bg);border-radius:8px;padding:5px 9px">
+                        <strong>ملاحظة العميل:</strong> @o.Notes
+                    </div>
+                }
+                <div style="font-size:13px;display:flex;flex-wrap:wrap;gap:10px;color:var(--rf-ink-2);white-space:nowrap">
+                    <span>الأصناف: <strong class="num">@MoneyHelper.FormatEgp(o.SubTotalPiasters)</strong></span>
+                    <span>التوصيل: <strong class="num">@MoneyHelper.FormatEgp(o.DeliveryFeePiasters)</strong></span>
+                    <span style="color:var(--rf-ink-1)">الإجمالي: <strong class="num">@MoneyHelper.FormatEgp(o.TotalPiasters)</strong></span>
+                </div>
+
+                @if (hasProof && hasProofImage && !string.IsNullOrWhiteSpace(proofDataUri))
+                {
+                    <div style="display:flex;align-items:center;gap:10px">
+                        <img src="@proofDataUri" alt="إثبات التحويل" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--rf-line);cursor:pointer" @onclick="() => previewProofUrl = proofDataUri" />
+                        <div class="rf-badge info">صورة تحويل مرفوعة (@(o.Proofs.FirstOrDefault()?.TransactionRef ?? "بدون مرجع"))</div>
+                    </div>
+                }
+                else if (hasProof)
+                {
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                        <div class="rf-badge info">إثبات تحويل مرفق (@(o.Proofs.FirstOrDefault()?.TransactionRef ?? "بدون مرجع"))</div>
+                        <button class="rf-btn-secondary" style="height:34px" @onclick="() => LoadProofAsync(o.Id)">عرض صورة التحويل</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="rf-badge warning">لا يوجد إثبات تحويل مرفوع بعد</div>
+                }
+
+                <div style="display:flex;flex-wrap:wrap;gap:8px">
+                    @if (o.Status is "AwaitingTransfer" or "PaymentUnderReview")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" disabled="@(!hasProof)" @onclick="() => VerifyAsync(o.Id)">تأكيد الدفع</button>
+                        <button class="rf-btn-danger-outline" style="height:40px" @onclick="() => OpenReject(o.Id)">رفض</button>
+                    }
+                    else if (o.Status == "Paid")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Confirmed")'>تأكيد الطلب</button>
+                    }
+                    else if (o.Status == "Confirmed")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Preparing")'>بدء التجهيز</button>
+                    }
+                    else if (o.Status == "Preparing")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Ready")'>جاهز</button>
+                    }
+                    else if (o.Status == "Ready")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "OutForDelivery")'>خرج للتوصيل</button>
+                        <button class="rf-btn-secondary" style="height:40px" @onclick='() => TransitionAsync(o.Id, "Delivered")'>تم الاستلام</button>
+                    }
+                    else if (o.Status == "OutForDelivery")
+                    {
+                        <button class="rf-btn-primary" style="height:40px;flex:1" @onclick='() => TransitionAsync(o.Id, "Delivered")'>تم التسليم</button>
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@if (rejectOrderId.HasValue)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => rejectOrderId = null">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">سبب رفض الطلب</h2>
+                <button class="rf-icon-btn" @onclick="() => rejectOrderId = null"><RafeaIcon Name="x" /></button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-field">
+                    <label class="rf-label">السبب (إجباري)</label>
+                    <input class="rf-input" @bind="rejectReason" placeholder="مثال: صورة التحويل غير واضحة" />
+                </div>
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-danger-outline rf-btn-full" disabled="@string.IsNullOrWhiteSpace(rejectReason)" @onclick="ConfirmRejectAsync">تأكيد الرفض</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(previewProofUrl))
+{
+    <div class="rf-sheet-backdrop" @onclick="() => previewProofUrl = null" style="align-items:center;justify-content:center;padding:16px">
+        <img src="@previewProofUrl" alt="إثبات التحويل" style="max-width:100%;max-height:85vh;border-radius:16px;background:#fff" />
+    </div>
+}
+
+@code {
+    private bool CanViewOrders =>
+        Pos.CurrentSession?.User.RoleName is "Owner" or "Manager" or "Driver"
+        || (Pos.CurrentSession?.User.Permissions?.Contains("orders.manage", StringComparer.OrdinalIgnoreCase) ?? false);
+    private List<OnlineOrderDto> orders = new();
+    private string statusFilter = "";
+    private Guid? rejectOrderId;
+    private string rejectReason = "";
+    private string? previewProofUrl;
+    private readonly Dictionary<Guid, string> proofImages = new();
+
+    protected override async Task OnInitializedAsync() => await LoadAsync("");
+
+    private async Task LoadAsync(string status)
+    {
+        statusFilter = status;
+        var res = await Api.GetOrdersAsync(string.IsNullOrEmpty(status) ? null : status);
+        if (res.Ok && res.Data is not null)
+        {
+            orders = res.Data;
+            proofImages.Clear();
+        }
+        else if (!res.Ok) Pos.ShowToast(res.Problem?.Title ?? "ممنوع الوصول للطلبات", "danger");
+    }
+
+    private async Task LoadProofAsync(Guid id)
+    {
+        var proof = await Api.GetOrderProofDataUriAsync(id);
+        if (proof.Ok && !string.IsNullOrWhiteSpace(proof.Data))
+        {
+            proofImages[id] = proof.Data;
+            return;
+        }
+        Pos.ShowToast(proof.Problem?.Title ?? "تعذر تحميل صورة إثبات الدفع", "danger");
+    }
+
+    private async Task VerifyAsync(Guid id)
+    {
+        var r = await Api.VerifyOrderPaymentAsync(id);
+        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم تأكيد الدفع", "success"); }
+        else Pos.ShowToast(r.Problem?.Title ?? "تعذر تأكيد الدفع", "danger");
+    }
+
+    private void OpenReject(Guid id)
+    {
+        rejectOrderId = id;
+        rejectReason = "";
+    }
+
+    private async Task ConfirmRejectAsync()
+    {
+        if (!rejectOrderId.HasValue || string.IsNullOrWhiteSpace(rejectReason)) return;
+        var r = await Api.RejectOrderPaymentAsync(rejectOrderId.Value, rejectReason.Trim());
+        rejectOrderId = null;
+        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم رفض الطلب وتحرير الحجز", "warning"); }
+        else Pos.ShowToast(r.Problem?.Title ?? "تعذر رفض الطلب", "danger");
+    }
+
+    private async Task TransitionAsync(Guid id, string next)
+    {
+        var r = await Api.UpdateOrderStatusAsync(id, next);
+        if (r.Ok) { await LoadAsync(statusFilter); Pos.ShowToast("تم تحديث حالة الطلب", "success"); }
+        else Pos.ShowToast(r.Problem?.Title ?? "انتقال غير مسموح", "danger");
+    }
+
+    private static string StatusAr(string st) => st switch
+    {
+        "AwaitingTransfer" => "بانتظار الدفع",
+        "PaymentUnderReview" => "بانتظار المراجعة",
+        "Paid" => "مدفوع",
+        "Confirmed" => "مؤكد",
+        "Preparing" => "جاري التجهيز",
+        "Ready" => "جاهز",
+        "OutForDelivery" => "في الطريق",
+        "Delivered" => "تم التسليم",
+        "Rejected" => "مرفوض",
+        "Cancelled" => "ملغي",
+        _ => st
+    };
+
+    private static string PayStatusAr(string st) => st switch
+    {
+        "Paid" => "مدفوع",
+        "UnderReview" => "قيد المراجعة",
+        "AwaitingProof" => "بانتظار إثبات",
+        "Unpaid" => "غير مدفوع",
+        _ => st
+    };
+}

@@ -1,0 +1,545 @@
+@page "/store"
+@page "/t/{TrackToken}"
+@inject RafeaApiClient Api
+@inject PosStateService Pos
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <a href="/" class="rf-icon-btn" aria-label="العودة للرئيسية" title="رجوع">
+            <RafeaIcon Name="back" />
+        </a>
+        <div style="min-width:0">
+            <h1 class="rf-topbar-title" style="font-size:17px">@(store?.StoreName ?? (Pos.Branding?.StoreName ?? "سوبر ماركت الرافع"))</h1>
+            <div class="rf-topbar-sub">متجر العملاء · اطلب أونلاين من غير تسجيل دخول</div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        <button class="rf-icon-btn" @onclick="() => Pos.ToggleThemeAsync()" aria-label="تبديل المظهر">
+            <RafeaIcon Name="@(Pos.Theme == "dark" ? "sun" : "moon")" />
+        </button>
+        <button class="rf-chip active" @onclick="() => showCart = true" aria-label="عرض السلة">
+            <RafeaIcon Name="cart" CssClass="rf-icon-sm" />
+            <span class="num">@HeaderCartCount</span>
+        </button>
+    </div>
+</header>
+
+<div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px 0 12px">
+    <a href="offers" class="rf-chip" style="text-decoration:none">العروض والخصومات</a>
+    <a href="track" class="rf-chip" style="text-decoration:none">تتبّع طلب</a>
+    <a href="my-orders" class="rf-chip" style="text-decoration:none">مشترياتي وطلبات الأسبوع</a>
+    <a href="login" class="rf-chip" style="text-decoration:none;margin-inline-start:auto">دخول الموظفين</a>
+</div>
+<div class="rf-page-pad">
+    @if (isLoading)
+    {
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+        <div class="rf-skeleton-row"></div>
+    }
+    else if (!string.IsNullOrEmpty(loadError))
+    {
+        <div class="rf-empty">
+            <RafeaIcon Name="alert" CssClass="rf-icon-lg" />
+            <h2 class="rf-empty-title">@loadError</h2>
+            <button class="rf-btn-primary" @onclick="LoadStoreAsync">إعادة المحاولة</button>
+        </div>
+    }
+    else if (trackedOrder is not null)
+    {
+        <div class="rf-card" style="display:flex;flex-direction:column;gap:14px;text-align:center">
+            <div style="width:56px;height:56px;margin:0 auto;border-radius:50%;background:var(--rf-success-bg);color:var(--rf-success);display:grid;place-items:center">
+                <RafeaIcon Name="check" />
+            </div>
+            <div>
+                <div class="rf-label">رقم الطلب</div>
+                <div class="rf-total-big num" dir="ltr" style="unicode-bidi:plaintext">@trackedOrder.Code</div>
+            </div>
+            <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap">
+                <span class="rf-badge info">الحالة: @StatusAr(trackedOrder.Status)</span>
+                <span class="rf-badge neutral">@(trackedOrder.Fulfilment == "Pickup" ? "استلام من الفرع" : "توصيل")</span>
+            </div>
+            <div style="background:var(--rf-bg);padding:12px;border-radius:12px;text-align:start;font-size:14px;display:flex;flex-direction:column;gap:4px">
+                <div style="display:flex;justify-content:space-between"><span>إجمالي الأصناف</span><span class="num">@MoneyHelper.FormatEgp(trackedOrder.SubTotalPiasters)</span></div>
+                <div style="display:flex;justify-content:space-between"><span>التوصيل</span><span class="num">@MoneyHelper.FormatEgp(trackedOrder.DeliveryFeePiasters)</span></div>
+                <div style="display:flex;justify-content:space-between;font-weight:700;font-size:17px;border-top:1px solid var(--rf-line);padding-top:6px;margin-top:4px"><span>الإجمالي النهائي</span><span class="num">@MoneyHelper.FormatEgp(trackedOrder.TotalPiasters)</span></div>
+            </div>
+
+            @if (trackedOrder.Status == "AwaitingTransfer" && string.IsNullOrWhiteSpace(trackedOrder.PaymentProofPath) && trackedOrder.Proofs.Count == 0)
+            {
+                <div style="background:var(--rf-bg);padding:14px;border-radius:14px;display:flex;flex-direction:column;gap:10px">
+                    <div class="rf-label">حوّل المبلغ على فودافون كاش / إنستا باي:</div>
+                    <div style="display:flex;align-items:center;justify-content:center;gap:8px">
+                        <span class="num" style="font-size:22px;font-weight:700">@(store?.TransferNumber ?? "01013818318")</span>
+                        <button type="button" class="rf-btn-secondary" style="height:36px" @onclick="CopyTransferNumber">
+                            <RafeaIcon Name="copy" CssClass="rf-icon-sm" />
+                            <span>نسخ</span>
+                        </button>
+                    </div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">اكتب رقم الطلب <strong dir="ltr" style="unicode-bidi:plaintext">@trackedOrder.Code</strong> في ملاحظات التحويل.</div>
+
+                    <label style="border:2px dashed var(--rf-line);border-radius:14px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;background:var(--rf-surface)">
+                        <InputFile OnChange="OnProofFileSelected" accept="image/*" capture style="display:none" />
+                        @if (!string.IsNullOrEmpty(proofPreviewDataUrl))
+                        {
+                            <img src="@proofPreviewDataUrl" alt="معاينة الإثبات" style="width:96px;height:96px;object-fit:cover;border-radius:12px" />
+                            <span style="font-size:12px;color:var(--rf-success);font-weight:600">تم اختيار الصورة: @proofFileName</span>
+                            <button type="button" class="rf-btn-secondary" style="height:32px;font-size:12px" @onclick="ClearProofFile" @onclick:stopPropagation="true">شيل الصورة</button>
+                        }
+                        else
+                        {
+                            <RafeaIcon Name="camera" CssClass="rf-icon-lg" />
+                            <span style="font-weight:700">ارفع صورة إثبات التحويل</span>
+                            <span style="font-size:11px;color:var(--rf-ink-2)">JPG / PNG / WEBP · بحد أقصى 5 ميجابايت</span>
+                        }
+                    </label>
+
+                    <div class="rf-field" style="text-align:start">
+                        <label class="rf-label">رقم العملية/المرجع (اختياري)</label>
+                        <input class="rf-input num" style="text-align:right" @bind="txRef" placeholder="مثال: 994812" />
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(proofError))
+                    {
+                        <div class="rf-badge danger" style="justify-content:center">@proofError</div>
+                    }
+
+                    <button id="payBtn" class="rf-btn-primary rf-btn-full"
+                            disabled="@(proofBytes is null || isUploadingProof)"
+                            aria-disabled="@(proofBytes is null || isUploadingProof)"
+                            @onclick="SubmitProofAsync">
+                        <RafeaIcon Name="upload" CssClass="rf-icon-sm" />
+                        <span>@(isUploadingProof ? "جاري رفع الصورة..." : "تأكيد الدفع")</span>
+                    </button>
+                    @if (proofBytes is null)
+                    {
+                        <div style="font-size:12px;color:var(--rf-ink-2)">لازم ترفع صورة التحويل الأول</div>
+                    }
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(trackedOrder.PaymentProofPath) || trackedOrder.Proofs.Count > 0)
+            {
+                <div class="rf-badge success" style="margin:0 auto;padding:8px 14px">
+                    <RafeaIcon Name="check" CssClass="rf-icon-sm" />
+                    <span>تم استلام إثبات التحويل · هيتراجع خلال 24 ساعة</span>
+                </div>
+                <a href="track?code=@Uri.EscapeDataString(trackedOrder.Code)" class="rf-btn-secondary rf-btn-full" style="text-decoration:none;justify-content:center">
+                    <span>تتبّع الطلب</span>
+                </a>
+            }
+
+            <div class="rf-list" style="border-radius:12px;text-align:start">
+                @foreach (var l in trackedOrder.Lines)
+                {
+                    <div class="rf-list-row" style="min-height:48px">
+                        <span style="flex:1;font-weight:600">@l.ItemNameAr × <bdi class="num">@l.Quantity</bdi></span>
+                        <span class="num" style="font-weight:700">@MoneyHelper.FormatEgp(l.LineTotalPiasters)</span>
+                    </div>
+                }
+            </div>
+
+            <button class="rf-btn-secondary rf-btn-full" @onclick="ResetToStore">
+                <RafeaIcon Name="store" CssClass="rf-icon-sm" />
+                <span>الرجوع للمتجر</span>
+            </button>
+        </div>
+    }
+    else if (store is not null)
+    {
+        <div class="rf-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                <RafeaIcon Name="truck" />
+                <div style="min-width:0">
+                    <div style="font-weight:700;font-size:14px">توصيل سريع أو استلام من الفرع</div>
+                    <div style="font-size:12px;color:var(--rf-ink-2)">التحويل على <bdi class="num">@(store.TransferNumber)</bdi></div>
+                </div>
+            </div>
+            <button type="button" class="rf-chip active" @onclick="AddDemoSampleCart">
+                <span>سلة ديمو سريعة</span>
+            </button>
+        </div>
+
+        <div style="position:relative">
+            <input class="rf-input-search" type="search" placeholder="ابحث عن صنف، قسم، سكر، مكرونة..."
+                   @bind="search" @bind:event="oninput" />
+        </div>
+
+        <div class="rf-chips-row" style="padding:0">
+            <button class="rf-chip @(selectedCategoryId == null ? "active" : "")" @onclick="() => SelectCategory(null)">الكل (@store.Items.Count)</button>
+            @foreach (var cat in store.Categories)
+            {
+                <button class="rf-chip @(selectedCategoryId == cat.Id ? "active" : "")" @onclick="() => SelectCategory(cat.Id)">
+                    @cat.NameAr
+                </button>
+            }
+        </div>
+
+        @if (!FilteredItems.Any())
+        {
+            <div class="rf-empty" style="padding:32px 16px">
+                <RafeaIcon Name="search" CssClass="rf-icon-lg" />
+                <h3 class="rf-empty-title">مفيش أصناف مطابقة للبحث</h3>
+                <button type="button" class="rf-chip active" @onclick='() => { search = ""; selectedCategoryId = null; }'>عرض كل الأصناف</button>
+            </div>
+        }
+        else
+        {
+        <div class="rf-grid-2">
+            @foreach (var item in FilteredItems.Take(60))
+            {
+                var qty = cart.GetValueOrDefault(item.Id);
+                <div class="rf-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
+                    <div style="position:relative">
+                        @if (!string.IsNullOrEmpty(item.ImageUrl))
+                        {
+                            <img src="@item.ImageUrl" alt="@item.NameAr" loading="lazy" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--rf-bg)" />
+                        }
+                        else
+                        {
+                            <div style="width:100%;aspect-ratio:1;border-radius:12px;background:var(--rf-bg);display:grid;place-items:center">
+                                <RafeaIcon Name="package" CssClass="rf-icon-lg" />
+                            </div>
+                        }
+                        <span class="rf-badge neutral" style="position:absolute;top:6px;inset-inline-start:6px">@item.CategoryNameAr</span>
+                    </div>
+                    <div style="font-size:14px;font-weight:600;min-height:40px;line-height:1.35">@item.NameAr</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                        <span class="num" style="font-size:16px;font-weight:700">@MoneyHelper.FormatEgp(item.Prices.RetailPiasters)</span>
+                        @if (qty > 0)
+                        {
+                            <div class="rf-qty-control">
+                                <button class="rf-qty-btn" @onclick="() => DecFromCart(item.Id)" aria-label="نقص">−</button>
+                                <span class="rf-qty-val num">@qty</span>
+                                <button class="rf-qty-btn" style="background:var(--rf-accent);color:#0E101A;border:0" @onclick="() => AddToCart(item.Id)" aria-label="زيادة">+</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <button class="rf-qty-btn" style="background:var(--rf-accent);color:#0E101A;border:0;width:44px;height:44px" @onclick="() => AddToCart(item.Id)" aria-label="أضف للسلة">
+                                <RafeaIcon Name="plus" CssClass="rf-icon-sm" />
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        }
+    }
+
+    <footer class="rf-card" style="margin-top:8px;font-size:12px;color:var(--rf-ink-2);display:flex;flex-direction:column;gap:6px">
+        <div style="font-weight:700;color:var(--rf-ink-1)">للطلبات والدعم المباشر: <bdi class="num">@(store?.Phone ?? "01013818318")</bdi></div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px">
+            <a href="refund-policy" style="color:var(--rf-accent-ink);font-weight:600">الاستبدال والاسترجاع</a>
+            <a href="privacy" style="color:var(--rf-accent-ink);font-weight:600">سياسة الخصوصية</a>
+            <a href="terms" style="color:var(--rf-accent-ink);font-weight:600">الشروط</a>
+        </div>
+    </footer>
+</div>
+
+@if (HeaderCartCount > 0 && !showCart)
+{
+    <div id="rf-floating-cart" style="position:fixed;bottom:16px;left:16px;right:16px;z-index:40;max-width:520px;margin:0 auto;">
+        <button type="button" class="rf-btn rf-btn-primary" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,0.35);" @onclick="() => showCart = true">
+            <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
+                <RafeaIcon Name="cart" CssClass="rf-icon-sm" />
+                <span>عرض السلة (@HeaderCartCount)</span>
+            </span>
+            <span class="num" style="font-weight:800;">@MoneyHelper.FormatEgp(SubTotalPiasters)</span>
+        </button>
+    </div>
+}
+
+@if (showCart && store is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showCart = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">سلة الطلب</h2>
+                <button class="rf-icon-btn" @onclick="() => showCart = false" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                @if (cart.Count == 0)
+                {
+                    <div class="rf-empty" style="padding:24px 0">
+                        <RafeaIcon Name="cart" CssClass="rf-icon-lg" />
+                        <div class="rf-empty-title">السلة فاضية</div>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var line in CartLines())
+                    {
+                        <div class="rf-list-row" style="min-height:56px">
+                            <div style="flex:1;min-width:0">
+                                <div style="font-weight:600;font-size:14px">@line.Item.NameAr</div>
+                                <div class="num" style="font-size:12px;color:var(--rf-ink-2)">@MoneyHelper.FormatEgp(line.Item.Prices.RetailPiasters)</div>
+                            </div>
+                            <div class="rf-qty-control">
+                                <button class="rf-qty-btn" @onclick="() => DecFromCart(line.Item.Id)">−</button>
+                                <span class="rf-qty-val num">@line.Qty</span>
+                                <button class="rf-qty-btn" style="background:var(--rf-accent);color:#0E101A;border:0" @onclick="() => AddToCart(line.Item.Id)">+</button>
+                            </div>
+                            <div class="num" style="min-width:72px;text-align:end;font-weight:700">@MoneyHelper.FormatEgp(line.Item.Prices.RetailPiasters * line.Qty)</div>
+                        </div>
+                    }
+
+                    <div style="background:var(--rf-bg);padding:12px;border-radius:12px;display:flex;flex-direction:column;gap:6px;font-size:14px">
+                        <div style="display:flex;justify-content:space-between"><span>إجمالي الأصناف</span><span class="num">@MoneyHelper.FormatEgp(SubTotalPiasters)</span></div>
+                        <div style="display:flex;justify-content:space-between"><span>التوصيل</span><span class="num">@(fulfilment == "Delivery" ? MoneyHelper.FormatEgp((store.Zones.FirstOrDefault()?.FeePiasters ?? 2000)) : "مجانًا (استلام)")</span></div>
+                        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:18px;border-top:1px solid var(--rf-line);padding-top:6px"><span>الإجمالي</span><span class="num">@MoneyHelper.FormatEgp(TotalPiasters)</span></div>
+                    </div>
+
+                    <div class="rf-field">
+                        <label class="rf-label">الاسم</label>
+                        <input class="rf-input" @bind="customerName" placeholder="اسمك" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">رقم الموبايل</label>
+                        <input class="rf-input num" style="text-align:right" @bind="customerPhone" placeholder="01xxxxxxxxx" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">طريقة الاستلام</label>
+                        <select class="rf-input" @bind="fulfilment">
+                            <option value="Delivery">توصيل للعنوان</option>
+                            <option value="Pickup">استلام من الفرع</option>
+                        </select>
+                    </div>
+                    @if (fulfilment == "Delivery")
+                    {
+                        <div class="rf-field">
+                            <label class="rf-label">العنوان</label>
+                            <input class="rf-input" @bind="address" placeholder="المنطقة / الشارع / علامة مميزة" />
+                        </div>
+                    }
+                    <div class="rf-field">
+                        <label class="rf-label">ملاحظات (اختياري)</label>
+                        <input class="rf-input" @bind="notes" placeholder="أي تفاصيل عن الطلب" />
+                    </div>
+                    @if (!string.IsNullOrEmpty(checkoutError))
+                    {
+                        <div class="rf-badge danger" style="justify-content:center">@checkoutError</div>
+                    }
+                }
+            </div>
+            @if (cart.Count > 0)
+            {
+                <div class="rf-sheet-footer" style="flex-direction:column;gap:8px">
+                    <button class="rf-btn-primary rf-btn-full" disabled="@isSubmitting" @onclick="PlaceOrderAsync">
+                        @(isSubmitting ? "جاري إرسال الطلب..." : $"تأكيد الطلب · {MoneyHelper.FormatEgp(TotalPiasters)}")
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string? TrackToken { get; set; }
+
+    private PublicStoreDto? store;
+    private OnlineOrderDto? trackedOrder;
+    private bool isLoading = true;
+    private bool showCart;
+    private bool isSubmitting;
+    private bool isUploadingProof;
+    private string? loadError;
+    private string? checkoutError;
+    private string? proofError;
+    private string search = "";
+    private Guid? selectedCategoryId;
+    private readonly Dictionary<Guid, int> cart = new();
+
+    private string customerName = "";
+    private string customerPhone = "";
+    private string fulfilment = "Delivery";
+    private string address = "";
+    private string notes = "";
+    private string txRef = "";
+
+    private IBrowserFile? proofFile;
+    private byte[]? proofBytes;
+    private string? proofFileName;
+    private string? proofPreviewDataUrl;
+
+    private int HeaderCartCount => cart.Values.Sum();
+    private long SubTotalPiasters => CartLines().Sum(l => l.Item.Prices.RetailPiasters * l.Qty);
+    private long DeliveryFee => fulfilment == "Delivery" ? (store?.Zones.FirstOrDefault()?.FeePiasters ?? 2000) : 0;
+    private long TotalPiasters => SubTotalPiasters + DeliveryFee;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadStoreAsync();
+        if (!string.IsNullOrWhiteSpace(TrackToken))
+        {
+            var t = await Api.TrackOrderAsync(TrackToken);
+            if (t.Ok) trackedOrder = t.Data;
+        }
+    }
+
+    private async Task LoadStoreAsync()
+    {
+        isLoading = true;
+        loadError = null;
+        var res = await Api.GetPublicStoreAsync(search, selectedCategoryId);
+        isLoading = false;
+        if (res.Ok) store = res.Data;
+        else loadError = res.Problem?.Title ?? "تعذر تحميل المتجر";
+    }
+
+    private IEnumerable<ItemDto> FilteredItems
+    {
+        get
+        {
+            if (store is null) return Enumerable.Empty<ItemDto>();
+            IEnumerable<ItemDto> q = store.Items;
+            if (selectedCategoryId.HasValue)
+                q = q.Where(i => i.CategoryId == selectedCategoryId.Value);
+            var term = (search ?? "").Trim();
+            if (!string.IsNullOrEmpty(term))
+                q = q.Where(i =>
+                    i.NameAr.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(i.NameEn) && i.NameEn.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    || i.CategoryNameAr.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(i.Code) && i.Code.Contains(term, StringComparison.OrdinalIgnoreCase)));
+            return q;
+        }
+    }
+
+    private void SelectCategory(Guid? id)
+    {
+        selectedCategoryId = id;
+    }
+
+    private void AddToCart(Guid itemId)
+    {
+        cart[itemId] = cart.GetValueOrDefault(itemId) + 1;
+    }
+
+    private void DecFromCart(Guid itemId)
+    {
+        if (!cart.TryGetValue(itemId, out var q)) return;
+        if (q <= 1) cart.Remove(itemId); else cart[itemId] = q - 1;
+    }
+
+    private IEnumerable<(ItemDto Item, int Qty)> CartLines()
+    {
+        if (store is null) yield break;
+        foreach (var kv in cart)
+        {
+            var item = store.Items.FirstOrDefault(i => i.Id == kv.Key);
+            if (item is not null) yield return (item, kv.Value);
+        }
+    }
+
+    private void AddDemoSampleCart()
+    {
+        if (store is null) return;
+        foreach (var item in store.Items.Take(3))
+            cart[item.Id] = cart.GetValueOrDefault(item.Id) + 1;
+        showCart = true;
+    }
+
+    private async Task PlaceOrderAsync()
+    {
+        checkoutError = null;
+        if (store is null || cart.Count == 0) { checkoutError = "السلة فاضية"; return; }
+        if (string.IsNullOrWhiteSpace(customerName) || customerName.Trim().Length < 3) { checkoutError = "اكتب اسم العميل (3 حروف على الأقل)"; Pos.ShowToast(checkoutError, "warning"); return; }
+        var pDigits = new string((customerPhone ?? "").Where(char.IsAsciiDigit).ToArray());
+        if (pDigits.Length != 11 || !pDigits.StartsWith("01")) { checkoutError = "رقم الموبايل لازم يبدأ بـ 01 ويكون 11 رقم"; Pos.ShowToast(checkoutError, "warning"); return; }
+        if (fulfilment == "Delivery" && string.IsNullOrWhiteSpace(address)) { checkoutError = "اكتب العنوان للتوصيل"; return; }
+
+        isSubmitting = true;
+        var req = new CreateOnlineOrderRequest(
+            customerName.Trim(),
+            (customerPhone ?? string.Empty).Trim(),
+            fulfilment == "Pickup" ? "Pickup" : "Delivery",
+            null,
+            string.IsNullOrWhiteSpace(address) ? null : address.Trim(),
+            string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+            CartLines().Select(l => new OnlineOrderLineInput(l.Item.Id, l.Qty)).ToList());
+
+        var res = await Api.CreatePublicOrderAsync(req);
+        isSubmitting = false;
+        if (res.Ok && res.Data is not null)
+        {
+            trackedOrder = res.Data;
+            cart.Clear();
+            showCart = false;
+            Nav.NavigateTo($"/t/{trackedOrder.TrackingToken}");
+        }
+        else
+        {
+            checkoutError = res.Problem?.Title ?? "تعذر إرسال الطلب";
+        }
+    }
+
+    private async Task OnProofFileSelected(InputFileChangeEventArgs e)
+    {
+        proofError = null;
+        proofFile = e.File;
+        if (proofFile is null) return;
+        if (proofFile.Size > 5 * 1024 * 1024) { proofError = "الصورة أكبر من 5 ميجابايت"; proofFile = null; return; }
+        using var ms = new MemoryStream();
+        await proofFile.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
+        proofBytes = ms.ToArray();
+        proofFileName = proofFile.Name;
+        proofPreviewDataUrl = $"data:{proofFile.ContentType};base64,{Convert.ToBase64String(proofBytes)}";
+    }
+
+    private void ClearProofFile()
+    {
+        proofFile = null; proofBytes = null; proofFileName = null; proofPreviewDataUrl = null; proofError = null;
+    }
+
+    private async Task SubmitProofAsync()
+    {
+        if (trackedOrder is null || proofBytes is null || proofFile is null) { proofError = "لازم ترفع صورة التحويل الأول"; return; }
+        isUploadingProof = true;
+        proofError = null;
+        var proofToken = string.IsNullOrWhiteSpace(TrackToken) ? trackedOrder.TrackingToken : TrackToken;
+        var res = await Api.UploadProofFileAsync(proofToken, proofBytes, proofFile.Name, proofFile.ContentType ?? "image/jpeg", txRef);
+        isUploadingProof = false;
+        if (res.Ok && res.Data is not null)
+        {
+            trackedOrder = res.Data;
+            ClearProofFile();
+        }
+        else
+        {
+            proofError = res.Problem?.Title ?? "تعذر رفع الإثبات";
+        }
+    }
+
+    private async Task CopyTransferNumber()
+    {
+        var num = store?.TransferNumber ?? "01013818318";
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", num); } catch { }
+    }
+
+    private void ResetToStore()
+    {
+        trackedOrder = null;
+        Nav.NavigateTo("/store");
+    }
+
+    private static string StatusAr(string st) => st switch
+    {
+        "AwaitingTransfer" => "بانتظار الدفع",
+        "PaymentUnderReview" => "بانتظار مراجعة التحويل",
+        "Paid" => "تم تأكيد الدفع",
+        "Confirmed" => "تم تأكيد الطلب",
+        "Preparing" => "جاري التجهيز",
+        "Ready" => "جاهز للاستلام / التوصيل",
+        "OutForDelivery" => "في الطريق إليك",
+        "Delivered" => "تم التسليم",
+        "Rejected" => "تم رفض الطلب",
+        "Cancelled" => "ملغي",
+        _ => st
+    };
+}
+

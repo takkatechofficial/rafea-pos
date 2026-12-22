@@ -1,0 +1,145 @@
+@page "/print/receipt/{SaleId:guid}"
+@inject RafeaApiClient Api
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="rf-receipt-page" dir="rtl">
+    <div class="rf-no-print" style="display:flex;gap:8px;max-width:340px;margin:0 auto 12px">
+        <button class="rf-btn-primary" style="flex:1;height:44px" @onclick="PrintNow">طباعة</button>
+        <button class="rf-btn-secondary" style="height:44px" @onclick="CopyText">نسخ نص الفاتورة</button>
+        <button class="rf-btn-secondary" style="height:44px" @onclick='() => Nav.NavigateTo("/")'>رجوع</button>
+    </div>
+
+    @if (isLoading)
+    {
+        <div style="text-align:center;padding:24px;color:var(--rf-ink-2)">جاري تحميل الفاتورة...</div>
+    }
+    else if (sale is null)
+    {
+        <div class="rf-card" style="max-width:340px;margin:0 auto;text-align:center">
+            <div style="font-weight:700">تعذر العثور على الفاتورة</div>
+        </div>
+    }
+    else
+    {
+        <article class="rf-thermal-paper">
+            <div style="text-align:center;margin-bottom:8px">
+                <div style="font-size:18px;font-weight:700">سوبر ماركت الرافع</div>
+                <div style="font-size:11px">القاهرة — مدينة نصر · <bdi class="num">01013818318</bdi></div>
+                <div style="font-size:10px;color:#444">الرقم الضريبي: <bdi class="num">123-456-789</bdi></div>
+            </div>
+
+            <div class="rf-receipt-hr"></div>
+
+            <div class="rf-receipt-meta">
+                <div><span>رقم الفاتورة:</span> <strong class="num">@sale.InvoiceNumber</strong></div>
+                <div><span>التاريخ:</span> <bdi class="num">@sale.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</bdi></div>
+                <div><span>الفرع:</span> <span>الفرع الرئيسي</span></div>
+                <div><span>قائمة السعر:</span> <span>@sale.PriceListName</span></div>
+            </div>
+
+            <div class="rf-receipt-hr"></div>
+
+            <table class="rf-receipt-table">
+                <thead>
+                    <tr>
+                        <th style="text-align:right">الصنف</th>
+                        <th style="text-align:center">الكمية × السعر</th>
+                        <th style="text-align:left">الإجمالي</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in sale.Lines)
+                    {
+                        <tr>
+                            <td style="text-align:right;font-weight:600">@line.ItemNameAr</td>
+                            <td style="text-align:center;white-space:nowrap" class="num">
+                                @MoneyHelper.FormatQuantity(line.Quantity, line.IsWeighed) × @MoneyHelper.FormatNumber(line.UnitPricePiasters)
+                            </td>
+                            <td style="text-align:left;white-space:nowrap" class="num">@MoneyHelper.FormatNumber(line.LineTotalPiasters)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <div class="rf-receipt-hr"></div>
+
+            <div class="rf-receipt-totals">
+                <div><span>الإجمالي قبل الخصم</span><span class="num">@MoneyHelper.FormatEgp(sale.SubTotalPiasters)</span></div>
+                @if (sale.DiscountTotalPiasters > 0)
+                {
+                    <div><span>الخصم</span><span class="num">-@MoneyHelper.FormatEgp(sale.DiscountTotalPiasters)</span></div>
+                    <div><span>الصافي بعد الخصم</span><span class="num">@MoneyHelper.FormatEgp(sale.TotalPiasters)</span></div>
+                }
+                <div><span>شامل ض.ق.م (14%)</span><span class="num">@MoneyHelper.FormatEgp(sale.TaxTotalPiasters)</span></div>
+                <div class="rf-receipt-grand">
+                    <span>الإجمالي النهائي</span>
+                    <span class="num">@MoneyHelper.FormatEgp(sale.TotalPiasters)</span>
+                </div>
+            </div>
+
+            <div class="rf-receipt-hr"></div>
+
+            <div class="rf-receipt-totals">
+                @foreach (var p in sale.Payments)
+                {
+                    <div><span>طريقة الدفع (@MethodAr(p.Method))</span><span class="num">@MoneyHelper.FormatEgp(p.AmountPiasters)</span></div>
+                }
+                @if (sale.ChangeDuePiasters > 0)
+                {
+                    <div><span>الباقي للعميل</span><span class="num">@MoneyHelper.FormatEgp(sale.ChangeDuePiasters)</span></div>
+                }
+                <div><span>عدد الأصناف</span><span class="num">@sale.Lines.Count</span></div>
+            </div>
+
+            <div class="rf-receipt-hr"></div>
+
+            <div style="text-align:center;font-size:11px;line-height:1.5">
+                <div style="font-weight:700">شكرًا لزيارتكم</div>
+                <div>الاستبدال أو الاسترجاع خلال 14 يومًا بالفاتورة</div>
+            </div>
+        </article>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid SaleId { get; set; }
+    private SaleResponseDto? sale;
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var res = await Api.GetSaleByIdAsync(SaleId);
+        isLoading = false;
+        if (res.Ok) sale = res.Data;
+    }
+
+    private async Task PrintNow()
+    {
+        await JS.InvokeVoidAsync("window.print");
+    }
+
+    private async Task CopyText()
+    {
+        if (sale is null) return;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("سوبر ماركت الرافع");
+        sb.AppendLine($"فاتورة: {sale.InvoiceNumber}");
+        sb.AppendLine($"التاريخ: {sale.CreatedAt.ToLocalTime():dd/MM/yyyy HH:mm}");
+        sb.AppendLine("---");
+        foreach (var l in sale.Lines)
+            sb.AppendLine($"{l.ItemNameAr} | {MoneyHelper.FormatQuantity(l.Quantity, l.IsWeighed)} × {MoneyHelper.FormatNumber(l.UnitPricePiasters)} = {MoneyHelper.FormatNumber(l.LineTotalPiasters)}");
+        sb.AppendLine("---");
+        sb.AppendLine($"الإجمالي: {MoneyHelper.FormatEgp(sale.TotalPiasters)}");
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", sb.ToString()); } catch { }
+    }
+
+    private static string MethodAr(string m) => m.ToLowerInvariant() switch
+    {
+        "cash" => "نقدي",
+        "card" => "فيزا",
+        "wallet" => "محفظة",
+        "credit" => "آجل",
+        _ => m
+    };
+}

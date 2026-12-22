@@ -1,0 +1,1554 @@
+@page "/"
+@using System.Text.Json
+@inject PosStateService Pos
+@inject RafeaApiClient Api
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@implements IDisposable
+
+<!-- Top Bar (56px) — Clean RBAC: Cashier does not see PriceList switcher or Theme toggle -->
+<header class="rf-topbar">
+    <div class="rf-topbar-start">
+        <span class="rf-dot-status @(Pos.IsOffline ? "offline" : "")" title="@(Pos.IsOffline ? "أوفلاين" : "متصل")"></span>
+        <div style="min-width:0;flex:1">
+            <div style="font-size:15px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">@(Pos.CurrentSession?.User.Name ?? "الفرع الرئيسي")</div>
+            <div class="rf-topbar-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                @if (Pos.CurrentShift is not null)
+                {
+                    <span>وردية مفتوحة · من <bdi class="num">@Pos.CurrentShift.OpenedAt.ToLocalTime().ToString("HH:mm")</bdi></span>
+                }
+                else
+                {
+                    <span style="color:var(--rf-danger)">مفيش وردية مفتوحة</span>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="rf-topbar-end">
+        @if (IsOwnerOrManager)
+        {
+            <button class="rf-chip price-list" @onclick="CyclePriceList" title="تغيير قائمة الأسعار">
+                @(Pos.ActivePriceList?.Name ?? "قطاعي")
+            </button>
+        }
+        <button class="rf-icon-btn" @onclick="HoldCurrentSale" disabled="@(Pos.Cart.Count == 0)" aria-label="تعليق الفاتورة" title="تعليق الفاتورة">
+            <RafeaIcon Name="clock" />
+        </button>
+        <button class="rf-icon-btn" @onclick="() => showLogoutConfirm = true" aria-label="تسجيل الخروج" title="خروج">
+            <RafeaIcon Name="logout" />
+        </button>
+    </div>
+</header>
+
+@if (Pos.FloatStatus is { HasLowFloat: true })
+{
+    <div style="min-height:40px;background:var(--rf-warning-bg);color:var(--rf-warning);border-bottom:1px solid #F0D9AC;padding:4px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
+        <span>@(Pos.FloatStatus.WarningsAr.FirstOrDefault() ?? "الفكة قربت تخلص في الدرج")</span>
+        <button class="rf-offline-sync-btn" @onclick="OpenChangeRequestSheet">طلب فكة</button>
+    </div>
+}
+
+<div class="rf-pos-layout">
+    <div class="rf-pos-cart-col">
+        <!-- Search & Barcode Camera Bar -->
+        <div class="rf-pos-searchbar">
+            <div class="rf-search-wrap">
+                <input class="rf-input-search"
+                       type="search"
+                       placeholder="ابحث بالاسم أو الكود أو امسح باركود..."
+                       @bind="searchText"
+                       @bind:event="oninput"
+                       @onkeydown="HandleSearchKeyDown"
+                       aria-label="بحث أو باركود" />
+            </div>
+            <button class="rf-cam-btn" @onclick="OpenScanner" aria-label="فتح الكاميرا لمسح الباركود" title="امسح بالكاميرا">
+                <svg class="rf-icon" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            </button>
+
+            @if (searchResults.Count > 0 && !string.IsNullOrWhiteSpace(searchText))
+            {
+                <div class="rf-search-results">
+                    @foreach (var item in searchResults)
+                    {
+                        var price = GetDisplayPrice(item);
+                        <div class="rf-list-row" style="min-height:60px" @onclick="() => AddFromSearch(item)">
+                            <div class="rf-item-thumb">
+                                @if (!string.IsNullOrEmpty(item.ImageUrl))
+                                {
+                                    <img src="@item.ImageUrl" alt="@item.NameAr" loading="lazy" style="width:44px;height:44px;border-radius:12px;object-fit:cover" />
+                                }
+                                else
+                                {
+                                    @item.NameAr[0]
+                                }
+                            </div>
+                            <div style="flex:1;min-width:0">
+                                <div class="rf-cart-name">@item.NameAr</div>
+                                <div class="rf-cart-meta">
+                                    <span>@item.CategoryNameAr</span>
+                                    @if (item.Barcodes.Count > 0)
+                                    {
+                                        <span>· <bdi class="num">@item.Barcodes[0].Barcode</bdi></span>
+                                    }
+                                    else if (!string.IsNullOrEmpty(item.PluCode))
+                                    {
+                                        <span>· PLU <bdi class="num">@item.PluCode</bdi></span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="rf-cart-total">
+                                <span class="num">@MoneyHelper.FormatNumber(price)</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <!-- Category Tabs + 3-Column Product Grid (Fix #1) -->
+        <div class="rf-chips-row" style="padding:6px 12px;background:var(--rf-surface);border-bottom:1px solid var(--rf-line)">
+            <button class="rf-chip @(gridTab == "all" ? "active" : "")" @onclick='() => gridTab = "all"'>الأكثر مبيعًا</button>
+            <button class="rf-chip @(gridTab == "fav" ? "active" : "")" @onclick='() => gridTab = "fav"'>المفضلة</button>
+            @foreach (var cat in gridCategories)
+            {
+                var c = cat;
+                <button class="rf-chip @(gridTab == c ? "active" : "")" @onclick="() => gridTab = c">@c</button>
+            }
+        </div>
+
+        <div class="rf-pos-grid-wrap @(Pos.Cart.Count >= 3 ? "tiny" : Pos.Cart.Count >= 1 ? "compact" : "")">
+            <div class="rf-pos-grid">
+                @foreach (var item in GridItems)
+                {
+                    var price = GetDisplayPrice(item);
+                    var inCartQty = Pos.Cart.Where(c => c.ItemId == item.Id).Sum(c => c.Quantity);
+                    var outOfStock = item.StockQuantity <= 0;
+                    <button type="button"
+                            class="rf-pos-card @(inCartQty > 0 ? "in-cart" : "") @(outOfStock ? "out-of-stock" : "")"
+                            disabled="@outOfStock"
+                            aria-label="@item.NameAr"
+                            @onclick="() => AddFromGrid(item)">
+                        @if (inCartQty > 0)
+                        {
+                            <span class="rf-pos-card-badge num">@MoneyHelper.FormatQuantity(inCartQty, item.IsWeighed)</span>
+                        }
+                        else if (outOfStock)
+                        {
+                            <span class="rf-badge danger" style="position:absolute;top:4px;inset-inline-start:4px">خلص</span>
+                        }
+                        @if (!string.IsNullOrEmpty(item.ImageUrl))
+                        {
+                            <img src="@item.ImageUrl" alt="@item.NameAr" loading="lazy" class="rf-pos-card-img" />
+                        }
+                        else
+                        {
+                            <div class="rf-pos-card-img" style="display:grid;place-items:center;font-weight:700;color:var(--rf-accent-ink)">@item.NameAr[0]</div>
+                        }
+                        <div class="rf-pos-card-name">@item.NameAr</div>
+                        <div class="rf-pos-card-foot">
+                            <span class="rf-pos-card-price num">@MoneyHelper.FormatNumber(price)</span>
+                            <span class="rf-pos-card-plus" aria-hidden="true">+</span>
+                        </div>
+                    </button>
+                }
+            </div>
+        </div>
+
+        <!-- Cart Lines Area -->
+        <div class="rf-cart-list">
+            @if (Pos.Cart.Count == 0)
+            {
+                <div style="padding:16px;text-align:center;color:var(--rf-ink-2);font-size:13px">
+                    اضغط على أي صنف من الشبكة فوق أو امسح باركود بالكاميرا.
+                </div>
+            }
+            else
+            {
+                @foreach (var line in Pos.Cart)
+                {
+                    <div class="rf-cart-row" @key="line.LineKey" style="min-height:64px">
+                        <div class="rf-item-thumb" @onclick="() => OpenLineEdit(line)">
+                            @if (!string.IsNullOrEmpty(line.ImageUrl))
+                            {
+                                <img src="@line.ImageUrl" alt="@line.ItemNameAr" loading="lazy" style="width:44px;height:44px;border-radius:12px;object-fit:cover" />
+                            }
+                            else
+                            {
+                                @(line.ItemNameAr.Length > 0 ? line.ItemNameAr[0] : '?')
+                            }
+                        </div>
+                        <div class="rf-cart-info" @onclick="() => OpenLineEdit(line)">
+                            <div class="rf-cart-name-wrap">@line.ItemNameAr</div>
+                            <div class="rf-cart-meta">
+                                <span><bdi class="num">@MoneyHelper.FormatNumber(line.UnitPricePiasters)</bdi> × <bdi class="num">@MoneyHelper.FormatQuantity(line.Quantity, line.IsWeighed)</bdi> @line.UnitName</span>
+                                @if (line.DiscountPiasters > 0)
+                                {
+                                    <span class="rf-badge success">خصم <bdi class="num">@MoneyHelper.FormatNumber(line.DiscountPiasters)</bdi></span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrEmpty(line.WarningAr))
+                            {
+                                <div class="rf-badge warning" style="margin-top:4px">@line.WarningAr</div>
+                            }
+                        </div>
+                        <div class="rf-qty-control">
+                            <button class="rf-qty-btn" @onclick="() => StepQty(line, -1)" aria-label="إنقاص الكمية">−</button>
+                            <span class="rf-qty-val num">@MoneyHelper.FormatQuantity(line.Quantity, line.IsWeighed)</span>
+                            <button class="rf-qty-btn" @onclick="() => StepQty(line, 1)" aria-label="زيادة الكمية">+</button>
+                        </div>
+                        <div class="rf-cart-total">
+                            <span class="num">@MoneyHelper.FormatNumber(line.LineTotalPiasters)</span>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+
+        @if (Pos.TotalDiscountPiasters > 0 && Pos.Cart.Count > 0 && (Pos.SubTotalPiasters - Pos.TotalDiscountPiasters == Pos.TotalPiasters))
+        {
+            <div class="rf-savings-bar">
+                <span>وفّرت بالخصم (قبل الخصم <bdi class="num">@MoneyHelper.FormatNumber(Pos.SubTotalPiasters)</bdi>)</span>
+                <span class="num">-@MoneyHelper.FormatEgp(Pos.TotalDiscountPiasters)</span>
+            </div>
+        }
+    </div>
+
+    <!-- Fixed Summary & Actions -->
+    <aside class="rf-pos-footer">
+        <div class="rf-pos-summary-row">
+            <span><bdi class="num">@Pos.Cart.Count</bdi> أصناف · <bdi class="num">@MoneyHelper.FormatQuantity(Pos.TotalQuantity, Pos.Cart.Any(c => c.IsWeighed))</bdi> وحدة</span>
+            @if (Pos.TotalDiscountPiasters > 0)
+            {
+                <span style="color:var(--rf-success)">خصم: <bdi class="num">-@MoneyHelper.FormatEgp(Pos.TotalDiscountPiasters)</bdi></span>
+            }
+            else
+            {
+                <span>قائمة: <strong>@(Pos.ActivePriceList?.Name ?? "قطاعي")</strong></span>
+            }
+        </div>
+        <div class="rf-pos-total-row">
+            <span style="font-size:13px;font-weight:600;color:var(--rf-ink-2)">الإجمالي</span>
+            <div>
+                <span class="rf-total-big num">@MoneyHelper.FormatNumber(Pos.TotalPiasters)</span>
+                <span class="rf-total-curr">ج.م</span>
+            </div>
+        </div>
+        <div class="rf-pos-summary-row" style="font-size:11px;margin-bottom:8px">
+            <span>شامل ضريبة القيمة المضافة (14%): <bdi class="num">@MoneyHelper.FormatEgp(Pos.TaxTotalPiasters)</bdi></span>
+        </div>
+        <div class="rf-pos-actions">
+            <button class="rf-btn-primary" disabled="@(Pos.Cart.Count == 0 || Pos.TotalPiasters <= 0)" @onclick="OpenPaymentSheet">
+                @(Pos.Cart.Count == 0 ? "ضيف صنف الأول" : "الدفع")
+            </button>
+            <button class="rf-btn-secondary" @onclick="OpenDiscountSheet" disabled="@(Pos.Cart.Count == 0)">خصم</button>
+        </div>
+    </aside>
+</div>
+
+<!-- ========== SCREEN 4: FULLSCREEN CAMERA SCANNER OVERLAY ========== -->
+@if (showScanner)
+{
+    <div class="rf-scanner-overlay" role="dialog" aria-label="قارئ الباركود بالكاميرا">
+        <video id="rf-cam-video" class="rf-scanner-video" autoplay playsinline muted></video>
+
+        <div class="rf-scanner-top">
+            <button class="rf-icon-btn" @onclick="CloseScanner" aria-label="إغلاق الكاميرا">
+                <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+            <div style="display:flex;gap:8px">
+                <button class="rf-icon-btn" @onclick="ToggleMute" aria-label="@(isMuted ? "تشغيل الصوت" : "كتم الصوت")">
+                    <svg class="rf-icon" viewBox="0 0 24 24">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                        @if (isMuted)
+                        {
+                            <line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+                        }
+                        else
+                        {
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                        }
+                    </svg>
+                </button>
+                <button class="rf-icon-btn" @onclick="ToggleTorch" aria-label="الفلاش">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </button>
+                <button class="rf-icon-btn" @onclick="SwitchCamera" aria-label="تبديل الكاميرا">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><path d="m14 9 3 3-3 3"/><path d="m10 15-3-3 3-3"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <div class="rf-scanner-mid">
+            <div class="rf-scanner-frame">
+                <div class="rf-corner tl"></div>
+                <div class="rf-corner tr"></div>
+                <div class="rf-corner bl"></div>
+                <div class="rf-corner br"></div>
+                <div class="rf-scan-line"></div>
+            </div>
+            <div class="rf-scanner-hint">
+                @if (!string.IsNullOrEmpty(scannerError))
+                {
+                    <span>@scannerError</span>
+                }
+                else if (scannerIdleStopped)
+                {
+                    <span>توقفت الكاميرا تلقائيًا لتوفير البطارية</span>
+                }
+                else
+                {
+                    <span>@(scanFeedback ?? "وجّه الكاميرا على الباركود")</span>
+                }
+            </div>
+        </div>
+
+        <div class="rf-scanner-bottom">
+            @if (!string.IsNullOrEmpty(scannerUnknownBarcode))
+            {
+                <div class="rf-scanner-last" style="background:rgba(245,158,11,0.2);border:1px solid rgba(245,158,11,0.6)">
+                    <span>الباركود <bdi class="num">@scannerUnknownBarcode</bdi> غير مسجل</span>
+                    <button type="button" class="rf-chip active" @onclick="OpenNewItemFromScanner">+ إضافة صنف جديد</button>
+                </div>
+            }
+            @if (lastScannedLine is not null)
+            {
+                <div class="rf-scanner-last">
+                    <span>تمت إضافة: <strong>@lastScannedLine.ItemNameAr</strong></span>
+                    <button type="button" class="rf-link-btn" @onclick="UndoLastScan">تراجع</button>
+                </div>
+            }
+            <div class="rf-scanner-manual">
+                <input class="rf-input num" style="flex:1;text-align:right" placeholder="اكتب الباركود يدويًا" @bind="manualBarcode" @onkeydown="HandleManualBarcodeKey" />
+                <button type="button" class="rf-btn-primary" style="height:48px" @onclick="SubmitManualBarcode">إضافة</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (editingLine is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => editingLine = null">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">@editingLine.ItemNameAr</h2>
+                <button class="rf-icon-btn" @onclick="() => editingLine = null" aria-label="إغلاق">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-grid-2">
+                    <div class="rf-field">
+                        <label class="rf-label">الكمية (@editingLine.UnitName)</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="@(editingLine.IsWeighed ? "0.001" : "1")" inputmode="decimal" @bind="editQty" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">السعر (ج.م)</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="editPriceEgp" />
+                    </div>
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">خصم على السطر (ج.م)</label>
+                    <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="editDiscountEgp" />
+                </div>
+                <button class="rf-btn-danger-outline" @onclick="DeleteEditingLine">حذف الصنف من الفاتورة</button>
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full" @onclick="SaveLineEdit">حفظ التعديل</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== INVOICE DISCOUNT SHEET ========== -->
+@if (showDiscountSheet)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showDiscountSheet = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">خصم على الفاتورة</h2>
+                <button class="rf-icon-btn" @onclick="() => showDiscountSheet = false" aria-label="إغلاق">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-field">
+                    <label class="rf-label">قيمة الخصم (ج.م)</label>
+                    <input class="rf-input num" style="text-align:right" type="number" step="0.50" inputmode="decimal" @bind="invoiceDiscountInput" />
+                </div>
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full" @onclick="ApplyInvoiceDiscount">تطبيق الخصم</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== MANAGER PIN ELEVATION SHEET ========== -->
+@if (showPinSheet)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showPinSheet = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">مطلوب رقم المدير</h2>
+                <button class="rf-icon-btn" @onclick="() => showPinSheet = false" aria-label="إغلاق">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-badge warning" style="padding:8px 12px;border-radius:10px;font-size:13px">
+                    تجاوز صلاحية: @pinActionLabel
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">الرقم السري للمدير</label>
+                    <input class="rf-input num" style="text-align:right" type="password" inputmode="numeric" placeholder="••••" @bind="managerPinInput" />
+                </div>
+                @if (!string.IsNullOrEmpty(pinError))
+                {
+                    <div style="color:var(--rf-danger);font-size:13px;font-weight:600">@pinError</div>
+                }
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full" @onclick="VerifyManagerPinAsync">موافقة وتنفيذ</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== CHANGE REQUEST SHEET (Section 4ج) ========== -->
+@if (showChangeRequestSheet)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showChangeRequestSheet = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">طلب فكة من الإدارة</h2>
+                <button class="rf-icon-btn" @onclick="() => showChangeRequestSheet = false" aria-label="إغلاق">
+                    <svg class="rf-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                @for (int idx = 0; idx < changeReqLines.Count; idx++)
+                {
+                    var i = idx;
+                    var line = changeReqLines[i];
+                    <div class="rf-list-row" style="min-height:56px;padding:6px 0">
+                        <span style="flex:1;font-weight:600">@MoneyHelper.FormatEgp(line.DenominationPiasters)</span>
+                        <div class="rf-qty-control">
+                            <button class="rf-qty-btn" @onclick="() => changeReqLines[i] = line with { Count = Math.Max(0, line.Count - 5) }">−</button>
+                            <span class="rf-qty-val num">@line.Count</span>
+                            <button class="rf-qty-btn" @onclick="() => changeReqLines[i] = line with { Count = line.Count + 5 }">+</button>
+                        </div>
+                    </div>
+                }
+                <div class="rf-field">
+                    <label class="rf-label">ملاحظة (اختياري)</label>
+                    <input class="rf-input" @bind="changeReqNote" placeholder="مثال: محتاجين عشرات وخمسات بسرعة" />
+                </div>
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full" @onclick="SubmitChangeRequestAsync">إرسال طلب الفكة</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== LOGOUT CONFIRMATION SHEET ========== -->
+@if (showLogoutConfirm)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showLogoutConfirm = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">تسجيل الخروج</h2>
+            </div>
+            <div class="rf-sheet-body">
+                <p style="margin:0;color:var(--rf-ink-2)">هل تريد الخروج من حساب <strong>@Pos.CurrentSession?.User.Name</strong> على هذا الجهاز؟</p>
+                <button class="rf-btn-danger-outline rf-btn-full" style="height:52px" @onclick="ConfirmLogoutAsync">تأكيد الخروج</button>
+                <button class="rf-btn-secondary rf-btn-full" @onclick="() => showLogoutConfirm = false">إلغاء</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== PAYMENT SHEET ========== -->
+@if (showPaymentSheet)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showPaymentSheet = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">الدفع · <span class="num">@MoneyHelper.FormatEgp(Pos.TotalPiasters)</span></h2>
+                <button class="rf-icon-btn" @onclick="() => showPaymentSheet = false" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                @if (changeCheck is { CanMakeChange: false })
+                {
+                    <div class="rf-badge warning" style="width:100%;justify-content:space-between;padding:8px 12px;border-radius:10px;gap:8px">
+                        <span>@(changeCheck.WarningAr ?? "تحذير: الفكة ممكن تكون مش كافية")</span>
+                        <button type="button" class="rf-offline-sync-btn" @onclick="OpenChangeRequestFromPayment">طلب فكة</button>
+                    </div>
+                }
+
+                <div class="rf-pay-methods">
+                    <button type="button" class="rf-pay-method @(payMethod == "cash" ? "active" : "")" @onclick='() => SetPayMethod("cash")'>نقدي</button>
+                    <button type="button" class="rf-pay-method @(payMethod == "card" ? "active" : "")" @onclick='() => SetPayMethod("card")'>بطاقة</button>
+                    <button type="button" class="rf-pay-method @(payMethod == "wallet" ? "active" : "")" @onclick='() => SetPayMethod("wallet")'>محفظة</button>
+                    <button type="button" class="rf-pay-method @(payMethod == "credit" ? "active" : "")" @onclick='() => SetPayMethod("credit")'>آجل</button>
+                </div>
+
+                @if (payMethod == "cash")
+                {
+                    <div class="rf-field">
+                        <label class="rf-label">المبلغ المستلم (ج.م)</label>
+                        <input class="rf-input num" style="font-size:22px;font-weight:700;text-align:center" inputmode="decimal" @bind="receivedText" @bind:event="oninput" />
+                    </div>
+
+                    <div class="rf-quick-amounts">
+                        <button type="button" class="rf-chip" @onclick="SetExactAmount">بالضبط</button>
+                        <button type="button" class="rf-chip num" @onclick="() => SetQuickCash(5000)">50</button>
+                        <button type="button" class="rf-chip num" @onclick="() => SetQuickCash(10000)">100</button>
+                        <button type="button" class="rf-chip num" @onclick="() => SetQuickCash(20000)">200</button>
+                        <button type="button" class="rf-chip num" @onclick="() => SetQuickCash(50000)">500</button>
+                    </div>
+
+                    <div class="rf-keypad">
+                        @foreach (var k in new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫" })
+                        {
+                            var key = k;
+                            <button type="button" class="rf-key num" @onclick="() => PressKey(key)">@key</button>
+                        }
+                    </div>
+
+                    <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:var(--rf-bg)">
+                        <span style="font-size:14px;color:var(--rf-ink-2)">@(ChangeDuePiasters >= 0 ? "الباقي للعميل" : "المتبقي على العميل")</span>
+                        <strong class="num" style="font-size:20px;color:@(ChangeDuePiasters >= 0 ? "var(--rf-success)" : "var(--rf-danger)")">
+                            @MoneyHelper.FormatEgp(Math.Abs(ChangeDuePiasters))
+                        </strong>
+                    </div>
+                }
+                else
+                {
+                    <div class="rf-card" style="text-align:center;color:var(--rf-ink-2);font-size:14px">
+                        سيتم تسجيل كامل المبلغ (<strong class="num">@MoneyHelper.FormatEgp(Pos.TotalPiasters)</strong>) كـ@(payMethod == "card" ? "بطاقة" : payMethod == "wallet" ? "محفظة إلكترونية" : "آجل").
+                    </div>
+                }
+            </div>
+            <div class="rf-sheet-footer">
+                <button class="rf-btn-primary rf-btn-full"
+                        disabled="@(isSubmittingSale || (payMethod == "cash" && ReceivedPiasters < Pos.TotalPiasters))"
+                        @onclick="ConfirmSale">
+                    @(isSubmittingSale ? "جاري الحفظ..." : "تأكيد الدفع وإتمام البيع")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== WHATSAPP RECEIPT SHEET ========== -->
+@if (showWhatsAppSheet && completedSale is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="SkipWhatsApp">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">إرسال الفاتورة واتساب</h2>
+                <button class="rf-icon-btn" @onclick="SkipWhatsApp" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div style="font-size:14px;color:var(--rf-ink-2)">
+                    فاتورة <strong class="num">@completedSale.InvoiceNumber</strong> بمبلغ <strong class="num">@MoneyHelper.FormatEgp(completedSale.TotalPiasters)</strong>
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">رقم موبايل العميل (اختياري)</label>
+                    <input class="rf-input num" style="text-align:right" type="tel" inputmode="tel" placeholder="01xxxxxxxxx" @bind="waPhone" />
+                </div>
+                @if (Pos.RecentPhones.Count > 0)
+                {
+                    <div class="rf-chips-row" style="padding:0">
+                        @foreach (var ph in Pos.RecentPhones.Take(4))
+                        {
+                            var p = ph;
+                            <button type="button" class="rf-chip num" @onclick="() => waPhone = p">@p</button>
+                        }
+                    </div>
+                }
+                @if (!string.IsNullOrEmpty(waError))
+                {
+                    <div class="rf-badge danger" style="justify-content:center">@waError</div>
+                }
+            </div>
+            <div class="rf-sheet-footer" style="gap:8px">
+                <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="SkipWhatsApp">تخطي</button>
+                <button type="button" class="rf-btn-primary" style="flex:2" @onclick="SendSaleWhatsApp">إرسال واتساب</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== SALE COMPLETED SHEET ========== -->
+@if (showCompletedSheet && completedSale is not null)
+{
+    <div class="rf-sheet-backdrop" @onclick="CloseCompletedAndReset">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">تمت الفاتورة بنجاح</h2>
+                <button class="rf-icon-btn" @onclick="CloseCompletedAndReset" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body" style="text-align:center;gap:12px">
+                <div style="font-size:13px;color:var(--rf-ink-2)">رقم الفاتورة</div>
+                <div class="rf-total-big num">@completedSale.InvoiceNumber</div>
+                <div style="display:flex;justify-content:space-around;padding:12px;border-radius:12px;background:var(--rf-bg)">
+                    <div>
+                        <div class="rf-label">الإجمالي</div>
+                        <strong class="num">@MoneyHelper.FormatEgp(completedSale.TotalPiasters)</strong>
+                    </div>
+                    <div>
+                        <div class="rf-label">الباقي</div>
+                        <strong class="num" style="color:var(--rf-success)">@MoneyHelper.FormatEgp(completedSale.ChangeDuePiasters)</strong>
+                    </div>
+                </div>
+                <div class="rf-badge @WhatsAppBadgeClass(completedSale.WhatsAppStatus)" style="margin:0 auto">
+                    @WhatsAppStatusText(completedSale.WhatsAppStatus)
+                </div>
+                <div style="display:flex;gap:8px">
+                    <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="CopyCompletedSaleText">نسخ نص الفاتورة</button>
+                    @if (completedSale.InvoiceNumber != "OFFLINE")
+                    {
+                        <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="OpenPrintReceipt">طباعة</button>
+                    }
+                </div>
+            </div>
+            <div class="rf-sheet-footer">
+                <button type="button" class="rf-btn-primary rf-btn-full" @onclick="CloseCompletedAndReset">بيع جديد</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showConfirmAddBarcode)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showConfirmAddBarcode = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">الباركود غير مسجل — تضيفه؟</h2>
+                <button class="rf-icon-btn" @onclick="() => showConfirmAddBarcode = false" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body" style="gap:10px">
+                <div class="rf-badge info" style="justify-content:center">باركود: <bdi class="num">@quickBarcode</bdi></div>
+                <p style="margin:0;text-align:center;color:var(--rf-ink-2);font-size:14px">
+                    عايز تضيف الصنف ده دلوقتي؟ بعد الحفظ هيتضاف للفاتورة تلقائيًا.
+                </p>
+            </div>
+            <div class="rf-sheet-footer" style="gap:8px">
+                <button type="button" class="rf-btn-secondary" style="flex:1" @onclick="() => showConfirmAddBarcode = false">إلغاء</button>
+                <button type="button" class="rf-btn-primary" style="flex:2" @onclick="ConfirmOpenNewItemSheet">أيوه، أضفه الآن</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ========== UNKNOWN BARCODE -> QUICK NEW ITEM SHEET ========== -->
+@if (showNewItemSheet)
+{
+    <div class="rf-sheet-backdrop" @onclick="() => showNewItemSheet = false">
+        <div class="rf-sheet" @onclick:stopPropagation="true">
+            <div class="rf-sheet-handle"></div>
+            <div class="rf-sheet-header">
+                <h2 class="rf-sheet-title">إضافة صنف جديد سريع</h2>
+                <button class="rf-icon-btn" @onclick="() => showNewItemSheet = false" aria-label="إغلاق">
+                    <RafeaIcon Name="x" />
+                </button>
+            </div>
+            <div class="rf-sheet-body">
+                <div class="rf-field">
+                    <label class="rf-label">باركود الصنف</label>
+                    <div style="display:flex;gap:8px">
+                        <input class="rf-input num" style="flex:1;text-align:right" @bind="quickBarcode" placeholder="622..." />
+                        <button type="button" class="rf-btn-secondary" @onclick="GenerateQuickBarcode">توليد</button>
+                    </div>
+                </div>
+                <div class="rf-field">
+                    <label class="rf-label">اسم الصنف</label>
+                    <input class="rf-input" @bind="quickNameAr" placeholder="مثال: شاي ليبتون 100جم" />
+                </div>
+                <div class="rf-grid-2">
+                    <div class="rf-field">
+                        <label class="rf-label">السعر (ج.م)</label>
+                        <input class="rf-input num" style="text-align:right" type="number" step="0.25" inputmode="decimal" @bind="quickRetailEgp" />
+                    </div>
+                    <div class="rf-field">
+                        <label class="rf-label">الوحدة</label>
+                        <input class="rf-input" @bind="quickUnit" placeholder="قطعة" />
+                    </div>
+                </div>
+                @if (!string.IsNullOrEmpty(quickError))
+                {
+                    <div class="rf-badge danger" style="justify-content:center">@quickError</div>
+                }
+            </div>
+            <div class="rf-sheet-footer">
+                <button type="button" class="rf-btn-primary rf-btn-full" @onclick="SaveQuickNewItem">حفظ وإضافة للفاتورة</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Printable Thermal Receipt (80mm) -->
+@if (completedSale is not null)
+{
+    <div class="rf-print-receipt" dir="rtl">
+        <div style="text-align:center;font-weight:700;font-size:15px">سوبر ماركت الرافع</div>
+        <div style="text-align:center;font-size:11px">فاتورة: @completedSale.InvoiceNumber</div>
+        <hr />
+        @foreach (var l in completedSale.Lines)
+        {
+            <div style="display:flex;justify-content:space-between">
+                <span>@l.ItemNameAr × @MoneyHelper.FormatQuantity(l.Quantity, l.IsWeighed)</span>
+                <span>@MoneyHelper.FormatNumber(l.LineTotalPiasters)</span>
+            </div>
+        }
+        <hr />
+        <div style="display:flex;justify-content:space-between;font-weight:700">
+            <span>الإجمالي</span>
+            <span>@MoneyHelper.FormatEgp(completedSale.TotalPiasters)</span>
+        </div>
+        <div style="font-size:10px">شامل ض.ق.م 14%: @MoneyHelper.FormatEgp(completedSale.TaxTotalPiasters)</div>
+        <div style="text-align:center;margin-top:8px">شكرًا لتسوقكم معنا</div>
+    </div>
+}
+
+@code {
+    private string searchText = string.Empty;
+    private List<ItemDto> searchResults = new();
+    private List<ItemDto> favorites = new();
+
+    // Scanner state
+    private bool showScanner;
+    private bool scannerIdleStopped;
+    private bool isMuted;
+    private string? scannerError;
+    private string? scanFeedback;
+    private string manualBarcode = string.Empty;
+    private CartLine? lastScannedLine;
+    private IJSObjectReference? _scannerMod;
+    private DotNetObjectReference<CashierPage>? _selfRef;
+
+    // Payment state
+    private bool showPaymentSheet;
+    private string payMethod = "cash";
+    private string receivedText = string.Empty;
+    private bool isSubmittingSale;
+
+    // WhatsApp & completed state
+    private bool showWhatsAppSheet;
+    private bool showCompletedSheet;
+    private SaleResponseDto? completedSale;
+    private string waPhone = string.Empty;
+    private string? waError;
+
+    // Unknown barcode -> new item sheet
+    private bool showNewItemSheet;
+    private bool showConfirmAddBarcode;
+    private string? scannerUnknownBarcode;
+    private string quickBarcode = string.Empty;
+    private string quickNameAr = string.Empty;
+    private decimal quickRetailEgp;
+    private string quickUnit = "قطعة";
+    private string? quickError;
+
+    // Line edit & invoice discount
+    private CartLine? editingLine;
+    private decimal editQty;
+    private decimal editPriceEgp;
+    private decimal editDiscountEgp;
+    private bool showDiscountSheet;
+    private decimal invoiceDiscountInput;
+
+    // Section 4ج: Change check & change request
+    private ChangeCheckResultDto? changeCheck;
+    private bool showChangeRequestSheet;
+    private List<DenominationInput> changeReqLines = new();
+    private string changeReqNote = string.Empty;
+
+    // Manager PIN elevation & Logout confirmation
+    private bool showPinSheet;
+    private string pinPermissionNeeded = string.Empty;
+    private string pinActionLabel = string.Empty;
+    private string managerPinInput = string.Empty;
+    private string? pinError;
+    private Func<Task>? pendingPinAction;
+    private bool showLogoutConfirm;
+
+    private long ReceivedPiasters =>
+        decimal.TryParse(receivedText, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v)
+            ? MoneyHelper.ToPiasters(v)
+            : 0;
+
+    private long EffectivePaidPiasters => payMethod == "cash" ? ReceivedPiasters : Pos.TotalPiasters;
+    private long ChangeDuePiasters => EffectivePaidPiasters - Pos.TotalPiasters;
+
+    protected override void OnInitialized()
+    {
+        Pos.Changed += OnPosChanged;
+        RefreshFavorites();
+    }
+
+    private void OnPosChanged()
+    {
+        RefreshFavorites();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private string gridTab = "all";
+    private List<string> gridCategories = new();
+    private bool IsOwnerOrManager => Pos.CurrentSession?.User.RoleName is "Owner" or "Manager";
+
+    private List<ItemDto> GridItems
+    {
+        get
+        {
+            var src = Pos.CachedCatalog.Where(i => i.IsActive);
+            if (!string.IsNullOrWhiteSpace(searchText))
+                src = Pos.SearchLocalCatalog(searchText);
+            else if (gridTab == "fav")
+                src = src.Where(i => i.IsFavorite);
+            else if (gridTab != "all")
+                src = src.Where(i => i.CategoryNameAr == gridTab);
+
+            return src.Take(36).ToList();
+        }
+    }
+
+    private void RefreshFavorites()
+    {
+        favorites = Pos.CachedCatalog.Where(i => i.IsFavorite).Take(10).ToList();
+        gridCategories = Pos.CachedCatalog
+            .Select(i => i.CategoryNameAr)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct()
+            .OrderBy(c => c)
+            .ToList();
+        if (!string.IsNullOrWhiteSpace(searchText))
+            searchResults = Pos.SearchLocalCatalog(searchText);
+    }
+
+    private void AddFromGrid(ItemDto item)
+    {
+        if (item.StockQuantity <= 0)
+        {
+            Pos.ShowToast("الصنف خلص من المخزون", "warning");
+            return;
+        }
+        Pos.AddItem(item);
+    }
+
+    private async Task HandleSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter") return;
+        var q = searchText.Trim();
+        if (string.IsNullOrEmpty(q)) return;
+
+        // If digits / barcode-like, run full barcode lookup pipeline first
+        if (BarcodeEngine.IsAllDigits(BarcodeEngine.Clean(q)) && q.Length >= 5)
+        {
+            searchText = string.Empty;
+            searchResults.Clear();
+            await ProcessBarcodeAsync(q);
+            return;
+        }
+
+        var local = Pos.SearchLocalCatalog(q);
+        if (local.Count > 0)
+        {
+            AddFromSearch(local[0]);
+        }
+    }
+
+    private void AddFromSearch(ItemDto item)
+    {
+        Pos.AddItem(item);
+        searchText = string.Empty;
+        searchResults.Clear();
+        Pos.ShowToast($"تمت إضافة: {item.NameAr}", "success");
+    }
+
+    private void AddFavorite(ItemDto item)
+    {
+        Pos.AddItem(item);
+    }
+
+    private void StepQty(CartLine line, decimal delta)
+    {
+        var step = line.IsWeighed ? delta * 0.25m : delta;
+        Pos.UpdateQuantity(line.LineKey, line.Quantity + step);
+    }
+
+    private void CyclePriceList()
+    {
+        if (Pos.PriceLists.Count == 0) return;
+        var idx = Pos.ActivePriceList is null ? 0 : Pos.PriceLists.FindIndex(p => p.Id == Pos.ActivePriceList.Id);
+        var next = Pos.PriceLists[(idx + 1) % Pos.PriceLists.Count];
+        Pos.SetPriceList(next);
+    }
+
+    private long GetDisplayPrice(ItemDto item) => (Pos.ActivePriceList?.Kind) switch
+    {
+        "HalfWholesale" => item.Prices.HalfWholesalePiasters,
+        "Wholesale" => item.Prices.WholesalePiasters,
+        _ => item.Prices.RetailPiasters
+    };
+
+    private static string ShortName(string name)
+        => name.Length <= 16 ? name : name[..16] + "…";
+
+    // --- Scanner methods ---
+    private async Task OpenScanner()
+    {
+        showScanner = true;
+        scannerError = null;
+        scannerIdleStopped = false;
+        scanFeedback = null;
+        lastScannedLine = null;
+        StateHasChanged();
+        await Task.Delay(60);
+        await StartCameraStream();
+    }
+
+    private async Task StartCameraStream()
+    {
+        scannerError = null;
+        scannerIdleStopped = false;
+        try
+        {
+            _scannerMod ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/scanner.js");
+            _selfRef ??= DotNetObjectReference.Create(this);
+            var res = await _scannerMod.InvokeAsync<JsonElement>("start", "rf-cam-video", _selfRef);
+            if (!res.GetProperty("ok").GetBoolean())
+            {
+                scannerError = res.GetProperty("message").GetString();
+            }
+        }
+        catch (Exception ex)
+        {
+            scannerError = $"تعذر تشغيل الماسح: {ex.Message}";
+        }
+        StateHasChanged();
+    }
+
+    private async Task CloseScanner()
+    {
+        showScanner = false;
+        if (_scannerMod is not null)
+        {
+            try { await _scannerMod.InvokeVoidAsync("stop"); } catch { }
+        }
+    }
+
+    private async Task ToggleTorch()
+    {
+        if (_scannerMod is not null)
+            await _scannerMod.InvokeAsync<bool>("toggleTorch");
+    }
+
+    private async Task SwitchCamera()
+    {
+        if (_scannerMod is not null)
+            await _scannerMod.InvokeAsync<JsonElement>("switchCamera");
+    }
+
+    private async Task ToggleMute()
+    {
+        isMuted = !isMuted;
+        if (_scannerMod is not null)
+            await _scannerMod.InvokeVoidAsync("setMuted", isMuted);
+    }
+
+    [JSInvokable]
+    public async Task OnBarcodeDetected(string rawValue, string format)
+    {
+        await ProcessBarcodeAsync(rawValue);
+    }
+
+    [JSInvokable]
+    public void OnScannerIdleStopped()
+    {
+        scannerIdleStopped = true;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task HandleManualBarcodeKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SubmitManualBarcode();
+    }
+
+    private async Task SubmitManualBarcode()
+    {
+        if (string.IsNullOrWhiteSpace(manualBarcode)) return;
+        var code = manualBarcode;
+        manualBarcode = string.Empty;
+        await ProcessBarcodeAsync(code);
+    }
+
+    private async Task ProcessBarcodeAsync(string raw)
+    {
+        var res = await Api.LookupBarcodeAsync(raw, Pos.ActivePriceList?.Id, scaleMode: "weight", prefixLength: 1);
+        if (!res.Ok && AddFromLocalCatalog(raw.Trim()))
+            return;
+
+        if (!res.Ok || res.Data is null)
+        {
+            scanFeedback = res.Problem?.Title ?? "تعذر فحص الباركود";
+            Pos.ShowToast(scanFeedback, "danger");
+            StateHasChanged();
+            return;
+        }
+
+        var d = res.Data;
+        if (!d.Found)
+        {
+            if (d.ErrorCode == "ITEM_NOT_FOUND")
+            {
+                quickBarcode = d.CleanBarcode;
+                quickNameAr = string.Empty;
+                quickRetailEgp = 0;
+                quickUnit = "قطعة";
+                quickError = null;
+                var canAdd = Pos.CurrentSession?.User.RoleName is "Owner" or "Manager"
+                    || (Pos.CurrentSession?.User.Permissions?.Contains("items.manage", StringComparer.OrdinalIgnoreCase) ?? false);
+                if (canAdd)
+                {
+                    scannerUnknownBarcode = d.CleanBarcode;
+                    showConfirmAddBarcode = true;
+                    scanFeedback = $"باركود غير مسجل: {d.CleanBarcode} — تضيفه؟";
+                }
+                else
+                {
+                    scanFeedback = $"باركود غير مسجل: {d.CleanBarcode} — إضافة صنف جديد تحتاج صلاحية من المدير";
+                    Pos.ShowToast("الصنف غير مسجل — الإضافة تحتاج صلاحية من المدير", "warning");
+                }
+            }
+            else
+            {
+                scannerUnknownBarcode = null;
+                scanFeedback = d.ErrorMessageAr ?? "باركود غير صالح";
+                Pos.ShowToast(scanFeedback, "danger");
+            }
+            StateHasChanged();
+            return;
+        }
+
+        var line = Pos.AddItem(
+            d.Item!,
+            qty: d.SuggestedQuantity > 0 ? d.SuggestedQuantity : 1m,
+            unitFactor: d.UnitFactor,
+            unitName: d.UnitName,
+            barcode: d.CleanBarcode,
+            overrideUnitPrice: d.UnitPricePiasters > 0 ? d.UnitPricePiasters : null,
+            warningAr: d.WarningAr);
+
+        lastScannedLine = line;
+        scanFeedback = null;
+        if (_scannerMod is not null)
+        {
+            try { await _scannerMod.InvokeVoidAsync("beep"); } catch { }
+        }
+        Pos.ShowToast($"تمت إضافة: {d.Item!.NameAr}", "success");
+        StateHasChanged();
+    }
+
+    // Offline fallback: exact barcode match in the cached catalog
+    private bool AddFromLocalCatalog(string code)
+    {
+        foreach (var item in Pos.CachedCatalog.Where(x => x.IsActive))
+        {
+            var b = item.Barcodes.FirstOrDefault(x => x.Barcode == code);
+            if (b is null) continue;
+            lastScannedLine = Pos.AddItem(item, unitFactor: b.UnitFactor, unitName: b.UnitName, barcode: code);
+            scanFeedback = null;
+            Pos.ShowToast($"تمت إضافة: {item.NameAr} (من البيانات المحفوظة)", "success");
+            StateHasChanged();
+            return true;
+        }
+        return false;
+    }
+
+    private void UndoLastScan()
+    {
+        if (lastScannedLine is null) return;
+        Pos.RemoveLine(lastScannedLine.LineKey);
+        lastScannedLine = null;
+        Pos.ShowToast("تم التراجع عن آخر مسح", "warning");
+    }
+
+    private async Task SaveQuickNewItem()
+    {
+        if (string.IsNullOrWhiteSpace(quickNameAr) || quickRetailEgp <= 0)
+        {
+            quickError = "ادخل اسم الصنف وسعر أكبر من صفر";
+            return;
+        }
+
+        var req = new CreateItemRequest(
+            NameAr: quickNameAr,
+            NameEn: null,
+            Code: null,
+            CategoryId: null,
+            BaseUnit: string.IsNullOrWhiteSpace(quickUnit) ? "قطعة" : quickUnit,
+            IsWeighed: false,
+            RequiresBatch: false,
+            ShelfLifeDays: null,
+            ReorderLevel: 5,
+            LastCostPiasters: 0,
+            TaxRatePercent: 14m,
+            RetailPricePiasters: MoneyHelper.ToPiasters(quickRetailEgp),
+            HalfWholesalePricePiasters: null,
+            WholesalePricePiasters: null,
+            Barcode: quickBarcode,
+            BarcodeType: "Factory",
+            PluCode: null,
+            OpeningStock: 10,
+            IsFavorite: false);
+
+        var res = await Api.CreateItemAsync(req);
+        if (!res.Ok || res.Data is null)
+        {
+            quickError = res.Problem?.Title ?? "تعذر حفظ الصنف";
+            return;
+        }
+
+        Pos.CachedCatalog.Insert(0, res.Data);
+        Pos.AddItem(res.Data, barcode: quickBarcode);
+        showNewItemSheet = false;
+        Pos.ShowToast($"تم حفظ وإضافة: {res.Data.NameAr}", "success");
+    }
+
+    // --- Payment methods ---
+    private async Task OpenPaymentSheet()
+    {
+        payMethod = "cash";
+        receivedText = MoneyHelper.FormatNumber(Pos.TotalPiasters);
+        changeCheck = null;
+        showPaymentSheet = true;
+
+        if (Pos.CurrentShift is not null && Pos.TotalPiasters > 0)
+        {
+            var chk = await Api.CheckChangeAsync(Pos.CurrentShift.Id, Pos.TotalPiasters);
+            if (chk.Ok) changeCheck = chk.Data;
+        }
+    }
+
+    private void SetPayMethod(string method)
+    {
+        payMethod = method;
+    }
+
+    private void SetExactAmount() => receivedText = MoneyHelper.FormatNumber(Pos.TotalPiasters);
+    private void SetQuickCash(long piasters) => receivedText = MoneyHelper.FormatNumber(piasters);
+
+    private void PressKey(string key)
+    {
+        if (key == "⌫")
+        {
+            receivedText = receivedText.Length > 0 ? receivedText[..^1] : string.Empty;
+        }
+        else if (key == ".")
+        {
+            if (!receivedText.Contains('.')) receivedText += ".";
+        }
+        else
+        {
+            if (receivedText == "0") receivedText = key;
+            else receivedText += key;
+        }
+    }
+
+    private async Task ConfirmSale()
+    {
+        if (isSubmittingSale || Pos.TotalPiasters <= 0) return;
+        isSubmittingSale = true;
+
+        var idempKey = Guid.NewGuid();
+        var req = new CreateSaleRequest(
+            BranchId: null,
+            ShiftId: Pos.CurrentShift?.Id,
+            DeviceId: null,
+            PriceListId: Pos.ActivePriceList?.Id ?? Guid.Empty,
+            CustomerPhone: null,
+            InvoiceDiscountPiasters: Pos.InvoiceDiscountPiasters,
+            Lines: Pos.Cart.Select(c => new SaleLineRequest(
+                c.ItemId, c.Quantity, c.UnitPricePiasters, c.DiscountPiasters,
+                c.UnitFactor, c.UnitName, c.Barcode, c.IsWeighed)).ToList(),
+            Payments: new List<SalePaymentRequest>
+            {
+                new(payMethod, EffectivePaidPiasters)
+            },
+            ClientCreatedAt: DateTimeOffset.UtcNow,
+            IdempotencyKey: idempKey);
+
+        var res = await Api.CreateSaleAsync(req);
+        isSubmittingSale = false;
+
+        if (res.Ok && res.Data is not null)
+        {
+            completedSale = res.Data;
+            showPaymentSheet = false;
+            waPhone = string.Empty;
+            waError = null;
+            showWhatsAppSheet = true;
+            await Pos.RefreshShiftAsync();
+        }
+        else if (res.IsNetworkError)
+        {
+            await Pos.EnqueueOfflineSaleAsync(req);
+            completedSale = new SaleResponseDto(
+                idempKey, "OFFLINE", Pos.ActivePriceList?.Id ?? Guid.Empty,
+                Pos.ActivePriceList?.Name ?? "قطاعي", null, Pos.SubTotalPiasters,
+                Pos.TotalDiscountPiasters, Pos.TaxTotalPiasters, Pos.TotalPiasters,
+                EffectivePaidPiasters, Math.Max(0, ChangeDuePiasters),
+                "OfflineQueued", false, false, "none", DateTimeOffset.UtcNow,
+                new(), new());
+            showPaymentSheet = false;
+            showCompletedSheet = true;
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر إتمام البيع", "danger");
+        }
+    }
+
+    private async Task SendSaleWhatsApp()
+    {
+        if (completedSale is null) return;
+        var digits = new string((waPhone ?? "").Where(char.IsAsciiDigit).ToArray());
+        if (digits.Length != 11 || !digits.StartsWith("01"))
+        {
+            waError = "الرقم لازم يبدأ بـ 01 ويكون 11 رقمًا";
+            return;
+        }
+
+        var res = await Api.SendWhatsAppAsync(completedSale.Id, digits);
+        await Pos.RememberPhoneAsync(digits);
+        if (res.Ok && res.Data is not null)
+        {
+            completedSale = res.Data;
+            Pos.ShowToast("تم إرسال الفاتورة على واتساب بنجاح", "success");
+        }
+        else
+        {
+            // Feature 1: Share receipt as PNG image (native share sheet on mobile / auto-download + wa.me on desktop)
+            var waIntl = "20" + digits.Substring(1);
+            var imgPayload = new
+            {
+                storeName = Pos.Branding?.StoreName ?? "سوبر ماركت الرافع",
+                invoiceNumber = completedSale.InvoiceNumber,
+                dateText = completedSale.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                totalText = MoneyHelper.FormatEgp(completedSale.TotalPiasters),
+                taxText = MoneyHelper.FormatEgp(completedSale.TaxTotalPiasters),
+                waPhoneIntl = waIntl,
+                lines = completedSale.Lines.Select(ln => new
+                {
+                    name = ln.ItemNameAr,
+                    qty = ln.Quantity.ToString("0.##"),
+                    total = MoneyHelper.FormatEgp(ln.LineTotalPiasters)
+                }).ToList()
+            };
+            try
+            {
+                await JS.InvokeVoidAsync("rafeaReceipt.shareImage", imgPayload);
+                Pos.ShowToast("تم نسخ وتنزيل صورة الفاتورة وفتح واتساب العميل — اعمل لصق (Ctrl+V) وابعتها!", "success");
+            }
+            catch
+            {
+                Pos.ShowToast("تم حفظ الفاتورة — تعذّر مشاركة الصورة على هذا المتصفح", "warning");
+            }
+        }
+
+        showWhatsAppSheet = false;
+        showCompletedSheet = true;
+    }
+
+    private void SkipWhatsApp()
+    {
+        showWhatsAppSheet = false;
+        showCompletedSheet = true;
+    }
+
+    private void CloseCompletedAndReset()
+    {
+        showCompletedSheet = false;
+        completedSale = null;
+        Pos.ClearCart();
+    }
+
+    private void OpenPrintReceipt()
+    {
+        if (completedSale is null || completedSale.InvoiceNumber == "OFFLINE") return;
+        var id = completedSale.Id;
+        showCompletedSheet = false;
+        completedSale = null;
+        Pos.ClearCart();
+        Nav.NavigateTo($"/print/receipt/{id}");
+    }
+
+    private async Task CopyCompletedSaleText()
+    {
+        if (completedSale is null) return;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("سوبر ماركت الرافع");
+        sb.AppendLine($"فاتورة: {completedSale.InvoiceNumber}");
+        foreach (var l in completedSale.Lines)
+            sb.AppendLine($"{l.ItemNameAr} × {MoneyHelper.FormatQuantity(l.Quantity, l.IsWeighed)} = {MoneyHelper.FormatNumber(l.LineTotalPiasters)}");
+        sb.AppendLine($"الإجمالي: {MoneyHelper.FormatEgp(completedSale.TotalPiasters)}");
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", sb.ToString()); } catch { }
+        Pos.ShowToast("تم نسخ نص الفاتورة — الصقها في واتساب", "success");
+    }
+
+    private static string WhatsAppBadgeClass(string status) => status switch
+    {
+        "sent" or "delivered" => "success",
+        "queued" => "info",
+        "failed" => "danger",
+        "not_configured" => "warning",
+        _ => "neutral"
+    };
+
+    private static string WhatsAppStatusText(string status) => status switch
+    {
+        "sent" => "واتساب: اتبعتت",
+        "delivered" => "واتساب: اتسلّمت ✓✓",
+        "queued" => "واتساب: في الانتظار…",
+        "failed" => "واتساب: فشل الإرسال — انسخ النص وأرسله يدويًا",
+        "not_configured" => "الواتساب مش متظبط — استخدم «نسخ نص الفاتورة»",
+        _ => "بدون إرسال واتساب"
+    };
+
+    // --- Hold / Line Edit / Discount ---
+    private async Task HoldCurrentSale()
+    {
+        if (Pos.Cart.Count == 0) return;
+        var payload = JsonSerializer.Serialize(Pos.Cart);
+        var res = await Api.HoldSaleAsync(new HoldSaleRequest(
+            $"معلّقة {Pos.HeldCount + 1}",
+            Pos.Cart.Count,
+            Pos.TotalPiasters,
+            payload));
+        if (res.Ok)
+        {
+            Pos.ClearCart();
+            await Pos.RefreshHeldCountAsync();
+            Pos.ShowToast("تم تعليق الفاتورة", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر تعليق الفاتورة", "danger");
+        }
+    }
+
+    private void OpenLineEdit(CartLine line)
+    {
+        editingLine = line;
+        editQty = line.Quantity;
+        editPriceEgp = MoneyHelper.ToEgp(line.UnitPricePiasters);
+        editDiscountEgp = MoneyHelper.ToEgp(line.DiscountPiasters);
+    }
+
+    private async Task SaveLineEdit()
+    {
+        if (editingLine is null) return;
+        var newPrice = Math.Max(1, MoneyHelper.ToPiasters(editPriceEgp));
+        var priceChanged = newPrice != editingLine.UnitPricePiasters;
+        var newDisc = Math.Max(0, MoneyHelper.ToPiasters(editDiscountEgp));
+        var gross = (long)Math.Round(Math.Max(0.001m, editQty) * newPrice, MidpointRounding.AwayFromZero);
+        var discPct = gross > 0 ? (newDisc * 100.0 / gross) : 0;
+
+        if (priceChanged && !Pos.HasPermission("sales.price_override"))
+        {
+            RequestManagerPin("sales.price_override", "تعديل سعر البيع يدويًا", async () =>
+            {
+                ApplyLineEditValues();
+                await Task.CompletedTask;
+            });
+            return;
+        }
+
+        if (discPct > Pos.MaxDiscountPercent)
+        {
+            RequestManagerPin("sales.discount", $"خصم أكبر من {Pos.MaxDiscountPercent}%", async () =>
+            {
+                ApplyLineEditValues();
+                await Task.CompletedTask;
+            });
+            return;
+        }
+
+        ApplyLineEditValues();
+        await Task.CompletedTask;
+    }
+
+    private void ApplyLineEditValues()
+    {
+        if (editingLine is null) return;
+        editingLine.Quantity = Math.Max(editingLine.IsWeighed ? 0.001m : 1m, editQty);
+        editingLine.UnitPricePiasters = Math.Max(1, MoneyHelper.ToPiasters(editPriceEgp));
+        editingLine.DiscountPiasters = Math.Max(0, MoneyHelper.ToPiasters(editDiscountEgp));
+        editingLine = null;
+        Pos.Notify();
+    }
+
+    private void DeleteEditingLine()
+    {
+        if (editingLine is null) return;
+        Pos.RemoveLine(editingLine.LineKey);
+        editingLine = null;
+    }
+
+    private void OpenDiscountSheet()
+    {
+        invoiceDiscountInput = MoneyHelper.ToEgp(Pos.InvoiceDiscountPiasters);
+        showDiscountSheet = true;
+    }
+
+    private void ApplyInvoiceDiscount()
+    {
+        var disc = Math.Max(0, MoneyHelper.ToPiasters(invoiceDiscountInput));
+        var pct = Pos.SubTotalPiasters > 0 ? (disc * 100.0 / Pos.SubTotalPiasters) : 0;
+        if (pct > Pos.MaxDiscountPercent)
+        {
+            showDiscountSheet = false;
+            RequestManagerPin("sales.discount", $"خصم فاتورة أكبر من {Pos.MaxDiscountPercent}%", async () =>
+            {
+                Pos.InvoiceDiscountPiasters = disc;
+                Pos.Notify();
+                await Task.CompletedTask;
+            });
+            return;
+        }
+        Pos.InvoiceDiscountPiasters = disc;
+        showDiscountSheet = false;
+        Pos.Notify();
+    }
+
+    private void RequestManagerPin(string perm, string label, Func<Task> onSuccess)
+    {
+        pinPermissionNeeded = perm;
+        pinActionLabel = label;
+        managerPinInput = string.Empty;
+        pinError = null;
+        pendingPinAction = onSuccess;
+        showPinSheet = true;
+    }
+
+    private async Task VerifyManagerPinAsync()
+    {
+        var res = await Api.ElevateAsync(new ElevatePermissionRequest(pinPermissionNeeded, managerPinInput));
+        if (!res.Ok)
+        {
+            pinError = res.Problem?.Title ?? "الرقم السري للمدير غلط";
+            return;
+        }
+        showPinSheet = false;
+        if (pendingPinAction is not null)
+        {
+            await pendingPinAction();
+            pendingPinAction = null;
+        }
+        Pos.ShowToast("تمت الموافقة برقم المدير", "success");
+    }
+
+    private void OpenChangeRequestSheet()
+    {
+        changeReqLines = (Pos.FloatStatus?.Denominations ?? new())
+            .Where(d => d.ValuePiasters <= 5000 && d.Count < d.TargetCount)
+            .Select(d => new DenominationInput(d.ValuePiasters, Math.Max(5, d.TargetCount - d.Count)))
+            .ToList();
+        if (changeReqLines.Count == 0)
+        {
+            changeReqLines = new() { new(1000, 10), new(500, 10), new(100, 20) };
+        }
+        changeReqNote = string.Empty;
+        showChangeRequestSheet = true;
+    }
+
+    private void OpenChangeRequestFromPayment()
+    {
+        showPaymentSheet = false;
+        OpenChangeRequestSheet();
+    }
+
+    private async Task SubmitChangeRequestAsync()
+    {
+        if (Pos.CurrentShift is null) return;
+        var res = await Api.CreateChangeRequestAsync(new CreateChangeRequestDto(
+            Pos.CurrentShift.Id,
+            changeReqLines.Where(l => l.Count > 0).ToList(),
+            string.IsNullOrWhiteSpace(changeReqNote) ? null : changeReqNote));
+        if (res.Ok)
+        {
+            showChangeRequestSheet = false;
+            Pos.ShowToast("تم إرسال طلب الفكة للمدير", "success");
+        }
+        else
+        {
+            Pos.ShowToast(res.Problem?.Title ?? "تعذر إرسال طلب الفكة", "danger");
+        }
+    }
+
+
+
+    private void OpenNewItemFromScanner()
+    {
+        if (!string.IsNullOrEmpty(scannerUnknownBarcode))
+            quickBarcode = scannerUnknownBarcode;
+        scannerUnknownBarcode = null;
+        showScanner = false;
+        showConfirmAddBarcode = false;
+        showNewItemSheet = true;
+    }
+
+    private void ConfirmOpenNewItemSheet()
+    {
+        showConfirmAddBarcode = false;
+        showNewItemSheet = true;
+    }
+
+    private void GenerateQuickBarcode()
+    {
+        var rng = Random.Shared;
+        var base12 = "622" + string.Concat(Enumerable.Range(0, 9).Select(_ => rng.Next(0, 10)));
+        var sum = 0;
+        for (var i = 0; i < 12; i++)
+            sum += (base12[i] - '0') * (i % 2 == 0 ? 1 : 3);
+        var check = (10 - (sum % 10)) % 10;
+        quickBarcode = base12 + check;
+    }
+
+    private async Task ConfirmLogoutAsync()
+    {
+        showLogoutConfirm = false;
+        await Pos.LogoutAsync();
+    }
+
+    public void Dispose()
+    {
+        Pos.Changed -= OnPosChanged;
+        _selfRef?.Dispose();
+        if (_scannerMod is not null)
+        {
+            _ = _scannerMod.InvokeVoidAsync("stop");
+        }
+    }
+}
+
